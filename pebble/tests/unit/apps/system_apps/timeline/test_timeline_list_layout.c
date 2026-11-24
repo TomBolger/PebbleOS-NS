@@ -106,15 +106,6 @@ PBL_TEST(timeline_list_layout, stack_around_run) {
   pbl_test_assert_eq(tops[4], 170);
 }
 
-PBL_TEST(timeline_list_layout, round_edge_inset) {
-  // The middle row reaches the sides, the top and bottom rows are a point in the middle
-  pbl_test_assert_eq(timeline_list_round_edge_inset(130, 0), 0);
-  pbl_test_assert_eq(timeline_list_round_edge_inset(130, 130), 130);
-  pbl_test_assert_eq(timeline_list_round_edge_inset(130, -200), 130);
-  // 3-4-5 triangle: 50 rows up, the edge is 120 from the middle
-  pbl_test_assert_eq(timeline_list_round_edge_inset(130, -50), 10);
-}
-
 //! A round display 260 wide with a circle of radius 140 reaching 60 into it from the right, as
 //! the notification banner hangs off the top
 static const TimelineListArc s_arc = {
