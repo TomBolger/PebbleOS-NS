@@ -214,3 +214,25 @@ PBL_TEST(notifications_shade, same_timestamp_keeps_arrival_order) {
   pbl_test_assert_eq(prv_item_id(0), 2);
   pbl_test_assert_eq(prv_item_id(1), 1);
 }
+
+PBL_TEST(notifications_shade, out_of_memory_keeps_what_it_holds) {
+  notification_shade_init(&s_shade, false, true, 0);
+  for (uint8_t i = 0; i < 16; i++) {
+    prv_add(i + 1, 100 + i, NotificationShadeGroupNotifications, (i % 2) ? 0xAA : 0);
+  }
+  // Growing past 16 needs a bigger entry array than there is room for: the rest of the growth
+  // is let go, and the notification is not added.
+  fake_malloc_set_largest_free_block(32 * sizeof(NotificationShadeEntry));
+  prv_add(17, 200, NotificationShadeGroupNotifications, 0);
+  notification_shade_rebuild(&s_shade);
+  pbl_test_assert_eq(notification_shade_count(&s_shade), 16);
+  pbl_test_assert_eq(prv_item_id(0), 16);
+  // Eight lone notifications and one stack of the other eight
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 9);
+
+  fake_malloc_set_largest_free_block(~0);
+  prv_add(17, 200, NotificationShadeGroupNotifications, 0);
+  notification_shade_rebuild(&s_shade);
+  pbl_test_assert_eq(notification_shade_count(&s_shade), 17);
+  pbl_test_assert_eq(prv_item_id(0), 17);
+}

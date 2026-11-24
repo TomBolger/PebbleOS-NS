@@ -4,6 +4,7 @@
 pebble_unit_test(test_notifications_shade
   SOURCES
     pebble/src/apps/system/notifications_shade.c
+  OVERRIDES applib_malloc
 )
 
 pebble_unit_test(test_notifications_round_path
