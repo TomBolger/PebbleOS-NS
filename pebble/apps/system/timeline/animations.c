@@ -18,6 +18,17 @@ int64_t timeline_animation_interpolate_moook_second_half(int32_t normalized, int
   return timeline_animation_interpolate_moook_soft(cut, from, to);
 }
 
+int64_t timeline_animation_interpolate_round_list_moook_soft(int32_t normalized, int64_t from,
+                                                             int64_t to) {
+  return interpolate_moook_soft(normalized, from, to, TIMELINE_ROUND_LIST_NUM_MOOOK_FRAMES_MID);
+}
+
+int64_t timeline_animation_interpolate_round_list_moook_second_half(int32_t normalized,
+                                                                    int64_t from, int64_t to) {
+  const int32_t cut = (normalized + ANIMATION_NORMALIZED_MAX) / 2;
+  return timeline_animation_interpolate_round_list_moook_soft(cut, from, to);
+}
+
 void timeline_animation_layer_stopped_cut_to_end(Animation *animation, bool finished,
                                                  void *context) {
   PropertyAnimation *property_animation = context;
