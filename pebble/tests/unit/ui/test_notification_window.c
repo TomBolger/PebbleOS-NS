@@ -1525,3 +1525,64 @@ PBL_TEST(notification_window, round_actions_ease) {
   pbl_test_assert(peak > 1000 && peak < 1100);
 #endif
 }
+
+PBL_TEST(notification_window, banner_round_geometry) {
+#if PBL_ROUND
+  const int16_t r = BANNER_CIRCLE_RADIUS;
+  GPoint center;
+  int16_t radius;
+  // At rest: the banner hangs from above the card, as stock.
+  notification_layout_get_banner_round(0, 0, &center, &radius);
+  pbl_test_assert_eq(center.x, PBL_DISPLAY_WIDTH / 2);
+  pbl_test_assert_eq(center.y, LAYOUT_TOP_BANNER_ORIGIN_Y);
+  pbl_test_assert_eq(radius, r);
+  // Scrolled up, it stays with the card.
+  notification_layout_get_banner_round(-30, -30, &center, &radius);
+  pbl_test_assert_eq(center.y, -30 + LAYOUT_TOP_BANNER_ORIGIN_Y);
+  pbl_test_assert_eq(radius, r);
+
+  // Just below the screen: the cap of the same circle peeks LAYOUT_PEEK_HEIGHT_ROUND above it.
+  notification_layout_get_banner_round(LAYOUT_HEIGHT, LAYOUT_HEIGHT, &center, &radius);
+  pbl_test_assert_eq(radius, r);
+  pbl_test_assert_eq(center.y - radius, LAYOUT_HEIGHT - LAYOUT_PEEK_HEIGHT_ROUND);
+  // Further below, the same cap moved along.
+  notification_layout_get_banner_round(LAYOUT_HEIGHT + 20, LAYOUT_HEIGHT + 20, &center, &radius);
+  pbl_test_assert_eq(center.y - radius, LAYOUT_HEIGHT + 20 - LAYOUT_PEEK_HEIGHT_ROUND);
+
+  // A sixth of the way in, a ball resting just above the bottom of the screen.
+  const int16_t ball_below = LAYOUT_HEIGHT - LAYOUT_HEIGHT / 6;
+  notification_layout_get_banner_round(ball_below, ball_below, &center, &radius);
+  pbl_test_assert_eq(radius, LAYOUT_PEEK_BALL_RADIUS_ROUND);
+  pbl_test_assert_eq(center.y + radius, LAYOUT_HEIGHT - LAYOUT_PEEK_BALL_MARGIN_ROUND);
+
+  // On the way, the circle shrinks into the ball and then grows into the banner, its top always
+  // rising with the card.
+  int16_t prev_top = INT16_MAX;
+  int16_t prev_radius = r + 1;
+  for (int16_t below = LAYOUT_HEIGHT; below >= 0; below--) {
+    notification_layout_get_banner_round(below, below, &center, &radius);
+    pbl_test_assert(center.y - radius <= prev_top);
+    prev_top = center.y - radius;
+    if (below >= ball_below) {
+      pbl_test_assert(radius <= prev_radius);
+    } else {
+      pbl_test_assert(radius >= prev_radius);
+    }
+    // The icon stays inside the circle.
+    const int16_t icon_center = notification_layout_get_banner_icon_top_round(below) +
+                                NOTIFICATION_TINY_RESOURCE_HEIGHT / 2;
+    pbl_test_assert(PBL_ABS(below + icon_center - center.y) <= radius);
+    prev_radius = radius;
+  }
+
+  // The icon: in the peek below its edge, in the middle of the ball, then at rest in the banner.
+  pbl_test_assert_eq(notification_layout_get_banner_icon_top_round(0), CARD_ICON_UPPER_PADDING);
+  const int16_t peek_icon_top = notification_layout_get_banner_icon_top_round(LAYOUT_HEIGHT);
+  pbl_test_assert(peek_icon_top > -LAYOUT_PEEK_HEIGHT_ROUND);
+  pbl_test_assert(peek_icon_top + NOTIFICATION_TINY_RESOURCE_HEIGHT <= 0);
+  notification_layout_get_banner_round(0, ball_below, &center, &radius);
+  pbl_test_assert_eq(notification_layout_get_banner_icon_top_round(ball_below) +
+                         NOTIFICATION_TINY_RESOURCE_HEIGHT / 2,
+                     center.y);
+#endif
+}
