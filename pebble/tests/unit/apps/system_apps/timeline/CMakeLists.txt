@@ -37,6 +37,7 @@ pebble_unit_test(test_timeline_list_view
     pebble/src/apps/system/timeline/timeline.c
     pebble/src/apps/system/timeline/animations.c
     pebble/src/apps/system/timeline/layer.c
+    pebble/src/apps/system/timeline/list_layout.c
     pebble/src/apps/system/timeline/model.c
     pebble/src/apps/system/timeline/relbar.c
     pebble/src/popups/timeline/timeline_item_layer.c
@@ -97,6 +98,7 @@ pebble_unit_test(test_timeline_no_events
     pebble/src/apps/system/timeline/timeline.c
     pebble/src/apps/system/timeline/animations.c
     pebble/src/apps/system/timeline/layer.c
+    pebble/src/apps/system/timeline/list_layout.c
     pebble/src/apps/system/timeline/model.c
     pebble/src/apps/system/timeline/relbar.c
     pebble/src/popups/timeline/timeline_item_layer.c
