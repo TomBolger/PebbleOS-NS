@@ -44,11 +44,7 @@
 #if NOTIFICATION_LAYOUT_BANNER_TITLE
 #define LAYOUT_BANNER_HEIGHT_RECT 40
 #else
-#define LAYOUT_BANNER_HEIGHT_RECT                                                               \
-  PREFERRED_CONTENT_SIZE_SWITCH(                                                                \
-      PreferredContentSizeDefault,     /* This is the same as Medium until Small is designed */ \
-      /* small */ 36, /* medium */ 36, /* large */                                              \
-      29, /* This is the same as Large until ExtraLarge is designed */ /* extralarge */ 29)
+#define LAYOUT_BANNER_HEIGHT_RECT 36
 #endif
 /** @brief Height of the top banner on round displays, including the status bar. */
 #define LAYOUT_TOP_BANNER_HEIGHT_ROUND 60
@@ -69,17 +65,6 @@
 /** @brief Vertical origin of the round top banner circle. */
 #define LAYOUT_TOP_BANNER_ORIGIN_Y \
   (LAYOUT_TOP_BANNER_HEIGHT_ROUND - (BANNER_CIRCLE_RADIUS + STATUS_BAR_LAYER_HEIGHT) - 1)
-
-/** @brief Largest layout origin y at which its text is considered visible. */
-#define TEXT_VISIBLE_UPPER_THRESHOLD (STATUS_BAR_LAYER_HEIGHT - INTERPOLATE_MOOOK_BOUNCE_BACK - 1)
-/**
- * @brief Smallest layout origin y at which its text is considered visible.
- *
- * @param h Height of the layout.
- * @param swap_h Height of the swap layer the layout is shown in.
- */
-#define TEXT_VISIBLE_LOWER_THRESHOLD(h, swap_h) \
-  (-(h) + (swap_h) - INTERPOLATE_MOOOK_BOUNCE_BACK - 1)
 
 /**
  * @brief Fonts and spacing of a notification card, per content size.
