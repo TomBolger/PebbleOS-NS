@@ -16,6 +16,7 @@ pbl feed calendar --title "Dentist" --start 15 --location "Downtown"
 pbl feed calendar --clear                # remove every pin
 pbl feed notifications                   # a few messages from two senders
 pbl feed notifications --sender Anna --body "Lunch?" --app WhatsApp
+pbl feed notifications --sender Anna --body "Look" --image   # with a picture; keeps serving it
 pbl feed notifications --clear           # remove every notification
 ```
 
@@ -23,7 +24,8 @@ pbl feed notifications --clear           # remove every notification
 database, like weather, exits once the data is stored. One that stands in
 for the phone, like music, keeps running: it acts on the watch's controls,
 advances playback and draws album art when asked (album art is off by
-default, under Settings > Music).
+default, under Settings > Music); notifications with `--image` likewise
+answer the watch's requests for their picture.
 
 Feeds talk the Pebble protocol in a session on the emulator's console port,
 which serves one client at a time: run one such feed at once. On QEMU that
