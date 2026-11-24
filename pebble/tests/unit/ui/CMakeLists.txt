@@ -22,6 +22,12 @@ pebble_unit_test(test_action_bar_layer
   DEFINES CONFIG_ORIENTATION_MANAGER
 )
 
+pebble_unit_test(test_menu_layer_round
+  SOURCES
+    pebble/src/applib/graphics/gtypes.c
+    pebble/src/applib/ui/menu_layer_round.c
+)
+
 pebble_unit_test(test_layer_rect
   SOURCES
     pebble/src/applib/graphics/graphics_private_raw.c
@@ -210,6 +216,7 @@ pebble_unit_test(test_menu_layer
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/scroll_layer.c
     pebble/src/applib/ui/menu_layer.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     pebble/src/applib/ui/shadows.c
     pebble/src/applib/ui/animation_interpolate.c
@@ -235,6 +242,7 @@ pebble_unit_test(test_action_menu_layer
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/scroll_layer.c
     pebble/src/applib/ui/menu_layer.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     pebble/src/applib/ui/shadows.c
     pebble/src/applib/ui/animation_interpolate.c
@@ -267,6 +275,7 @@ pebble_unit_test(test_menu_layer_system_cells
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     subsys/logging/hexdump.c
     pebble/tests/unit/support/fakes/fake_gbitmap_get_data_row.c
@@ -320,6 +329,7 @@ pebble_unit_test(test_notification_window
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     pebble/src/applib/ui/preferred_durations.c
     subsys/logging/hexdump.c
@@ -407,6 +417,7 @@ pebble_unit_test(test_emoji_fonts
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     pebble/src/shell/system_theme_style.c
     pebble/tests/unit/support/fakes/fake_round_display.c
@@ -475,6 +486,7 @@ pebble_unit_test(test_actionable_dialog
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/shell/system_theme_style.c
     subsys/logging/hexdump.c
     pebble/tests/unit/support/fakes/fake_gbitmap_get_data_row.c
@@ -510,6 +522,7 @@ pebble_unit_test(test_selection_windows
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     subsys/logging/hexdump.c
     pebble/tests/unit/support/fakes/fake_gbitmap_get_data_row.c
@@ -553,6 +566,7 @@ pebble_unit_test(test_timeline_peek
     pebble/src/applib/graphics/text_resources.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/menu_layer_system_cells.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
     subsys/logging/hexdump.c
     pebble/tests/unit/support/fakes/fake_gbitmap_get_data_row.c

@@ -109,6 +109,7 @@ pbl_test_module(timeline_item
 pbl_test_module(menu_layer
   SOURCES
     pebble/src/applib/ui/menu_layer.c
+    pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/scroll_layer.c
     pebble/src/applib/ui/inverter_layer.c
 )

@@ -520,6 +520,11 @@ typedef struct MenuLayer {
   bool touch_press_pending : 1;
 
   //! @internal
+  //! Round only: draw the highlight as a pill inside the bezel instead of a full-width bar. Set by
+  //! default for system UI. Packs into \ref normal_colors_follow_theme's byte.
+  bool round_pill_highlight : 1;
+
+  //! @internal
   //! Opens the row a tap selected, see \ref touch_press_pending. Carved from \ref padding.
   AppTimer *touch_press_timer;
 
@@ -534,10 +539,15 @@ typedef struct MenuLayer {
   int16_t touch_follow_y;
   int16_t touch_follow_to;
 
+  //! @internal
+  //! Round only: extra room between the bezel and the left end of the highlight pill, see
+  //! menu_layer_set_round_pill_left_margin(). Carved from \ref padding.
+  uint8_t round_pill_left_margin;
+
   //! Add some padding to keep track of the \ref MenuLayer size budget.
   //! As long as the size stays within this budget, 2.x apps can safely use the 3.x MenuLayer type.
   //! The actual size check is generated from applib_malloc.json, not asserted here.
-  uint8_t padding[2];
+  uint8_t padding[1];
 } MenuLayer;
 
 //! Padding used below the last item in pixels
