@@ -1492,3 +1492,36 @@ PBL_TEST(notification_window, huge_paging) {
   prv_prepare_canvas_and_render_notification_windows(2 /* num_down_scrolls */);
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 }
+
+#include <pebble/popups/notifications/notification_round_actions.h>
+
+// The round action menu only exists on round watches.
+
+PBL_TEST(notification_window, round_actions_scroll) {
+#if PBL_ROUND
+  // Up to five rows never scroll: the selection walks down the screen.
+  for (uint16_t i = 0; i < 5; i++) {
+    pbl_test_assert_eq(notification_round_actions_scroll_for(i, 5, 38), 0);
+  }
+  // With more, the list scrolls under the selection once it reaches the centre...
+  pbl_test_assert_eq(notification_round_actions_scroll_for(2, 10, 38), 0);
+  pbl_test_assert_eq(notification_round_actions_scroll_for(3, 10, 38), 38);
+  pbl_test_assert_eq(notification_round_actions_scroll_for(7, 10, 38), 5 * 38);
+  // ...and stops with the last row two below the centre.
+  pbl_test_assert_eq(notification_round_actions_scroll_for(8, 10, 38), 5 * 38);
+  pbl_test_assert_eq(notification_round_actions_scroll_for(9, 10, 38), 5 * 38);
+#endif
+}
+
+PBL_TEST(notification_window, round_actions_ease) {
+#if PBL_ROUND
+  pbl_test_assert_eq(notification_round_actions_ease(0), 0);
+  pbl_test_assert_eq(notification_round_actions_ease(1000), 1000);
+  // It overshoots on the way and settles back.
+  int32_t peak = 0;
+  for (int32_t t = 0; t <= 1000; t += 10) {
+    peak = PBL_MAX(peak, notification_round_actions_ease(t));
+  }
+  pbl_test_assert(peak > 1000 && peak < 1100);
+#endif
+}
