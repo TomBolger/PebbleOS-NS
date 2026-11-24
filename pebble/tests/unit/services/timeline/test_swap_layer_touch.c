@@ -284,7 +284,7 @@ PBL_TEST(swap_layer_touch, scroll_1to1_and_next_peek) {
 }
 
 // =============================================================================================
-// The two-threshold liftoff decision (DRAG_THRESHOLD_PX = 10, SWAP_OVERPULL_PX = 40).
+// The two-threshold liftoff decision (DRAG_THRESHOLD_PX = 10, SWAP_OVERPULL_PX = 56).
 // =============================================================================================
 
 // max_dy for a mid-length notification used across the liftoff tests.
@@ -319,33 +319,98 @@ PBL_TEST(swap_layer_touch, liftoff_subthreshold_noop) {
 
 PBL_TEST(swap_layer_touch, liftoff_overpull_prev) {
   // At the top (offset 0), finger down far enough that requested_offset < -SWAP_OVERPULL_PX.
-  // requested_offset = base_offset - delta_y = 0 - 50 = -50 < -40 -> swap to previous.
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 50, TEST_MAX_DY),
+  // requested_offset = base_offset - delta_y = 0 - 60 = -60 < -56 -> swap to previous.
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 60, TEST_MAX_DY),
                      SwapTouchLiftoff_SwapPrev);
 }
 
 PBL_TEST(swap_layer_touch, liftoff_overpull_next) {
   // At the bottom (offset == max_dy), finger up far enough that
-  // requested_offset > max_dy + SWAP_OVERPULL_PX. requested_offset = 200 - (-50) = 250 > 240.
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -50, TEST_MAX_DY),
+  // requested_offset > max_dy + SWAP_OVERPULL_PX. requested_offset = 200 - (-60) = 260 > 256.
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -60, TEST_MAX_DY),
                      SwapTouchLiftoff_SwapNext);
 }
 
 PBL_TEST(swap_layer_touch, liftoff_reaching_edge_without_overpull_no_swap) {
   // Reaching the bottom edge WITHOUT over-pulling past SWAP_OVERPULL_PX must NOT swap: a plain
-  // scroll to (and a touch beyond) the edge settles. requested_offset = 200 - (-40) = 240, which is
+  // scroll to (and a touch beyond) the edge settles. requested_offset = 200 - (-56) = 256, which is
   // exactly max_dy + SWAP_OVERPULL_PX and therefore not strictly greater -> settle, not swap.
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -40, TEST_MAX_DY),
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -56, TEST_MAX_DY),
                      SwapTouchLiftoff_Settle);
-  // Symmetrically at the top: requested_offset = 0 - 40 = -40 == -SWAP_OVERPULL_PX, not strictly
+  // Symmetrically at the top: requested_offset = 0 - 56 = -56 == -SWAP_OVERPULL_PX, not strictly
   // less -> settle.
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 40, TEST_MAX_DY), SwapTouchLiftoff_Settle);
-  // Just PAST the threshold DOES swap (pins the just-past side the -50/250 cases leave open):
-  // requested = 0 - 41 = -41 < -40; and 200 - (-41) = 241 > 240.
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 41, TEST_MAX_DY),
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 56, TEST_MAX_DY), SwapTouchLiftoff_Settle);
+  // Just PAST the threshold DOES swap (pins the just-past side the -60/260 cases leave open):
+  // requested = 0 - 57 = -57 < -56; and 200 - (-57) = 257 > 256.
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(0, 57, TEST_MAX_DY),
                      SwapTouchLiftoff_SwapPrev);
-  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -41, TEST_MAX_DY),
+  pbl_test_assert_eq(swap_layer_touch_liftoff_action(TEST_MAX_DY, -57, TEST_MAX_DY),
                      SwapTouchLiftoff_SwapNext);
+}
+
+// =============================================================================================
+// Rubber band, release velocity, momentum and the bottom edge swipe.
+// =============================================================================================
+
+PBL_TEST(swap_layer_touch, rubber_band_resists_beyond_edges) {
+  // Inside the range the content follows the finger 1:1.
+  pbl_test_assert_eq(swap_layer_touch_rubber_band(0, TEST_MAX_DY), 0);
+  pbl_test_assert_eq(swap_layer_touch_rubber_band(120, TEST_MAX_DY), 120);
+  pbl_test_assert_eq(swap_layer_touch_rubber_band(TEST_MAX_DY, TEST_MAX_DY), TEST_MAX_DY);
+  // Beyond either edge it moves a third as far.
+  pbl_test_assert_eq(swap_layer_touch_rubber_band(-30, TEST_MAX_DY), -10);
+  pbl_test_assert_eq(swap_layer_touch_rubber_band(TEST_MAX_DY + 60, TEST_MAX_DY), TEST_MAX_DY + 20);
+}
+
+PBL_TEST(swap_layer_touch, release_velocity_over_last_120ms) {
+  // Finger moving up 10 px every 20 ms: -500 px/s.
+  const int16_t y[] = {0, -10, -20, -30};
+  const uint32_t ms[] = {1000, 1020, 1040, 1060};
+  pbl_test_assert_eq(swap_layer_touch_release_velocity(y, ms, 4, 1070), -500);
+
+  // Only the last 120 ms count: an early slow stretch is ignored.
+  const int16_t y2[] = {0, 2, 4, 64};
+  const uint32_t ms2[] = {0, 100, 200, 300};
+  pbl_test_assert_eq(swap_layer_touch_release_velocity(y2, ms2, 4, 300), 600);
+}
+
+PBL_TEST(swap_layer_touch, release_velocity_zero_when_finger_rested) {
+  const int16_t y[] = {0, -10, -20, -30};
+  const uint32_t ms[] = {1000, 1020, 1040, 1060};
+  // Still for 90 ms before lifting: still a flick.
+  pbl_test_assert_eq(swap_layer_touch_release_velocity(y, ms, 4, 1150), -500);
+  // Still for longer: no fling.
+  pbl_test_assert_eq(swap_layer_touch_release_velocity(y, ms, 4, 1151), 0);
+  // Too few samples.
+  pbl_test_assert_eq(swap_layer_touch_release_velocity(y, ms, 1, 1060), 0);
+}
+
+PBL_TEST(swap_layer_touch, fling_target_and_duration) {
+  uint32_t duration;
+  // 1300 px/s finger up: coasts v^2 / (2 * 2600) = 325 px further, over 500 ms.
+  pbl_test_assert_eq(swap_layer_touch_fling_target(100, -1300, 1000, &duration), 425);
+  pbl_test_assert_eq(duration, 500);
+  // Finger down scrolls back toward the top, clamped there.
+  pbl_test_assert_eq(swap_layer_touch_fling_target(100, 1300, 1000, &duration), 0);
+  // Clamped at the end too.
+  pbl_test_assert_eq(swap_layer_touch_fling_target(900, -1300, 1000, &duration), 1000);
+  // A slow release still eases for at least 180 ms, a fast one for at most 900 ms.
+  pbl_test_assert_eq(swap_layer_touch_fling_target(100, 0, 1000, &duration), 100);
+  pbl_test_assert_eq(duration, 180);
+  swap_layer_touch_fling_target(100, -5000, 10000, &duration);
+  pbl_test_assert_eq(duration, 900);
+  // From past an edge (rubber band) it comes back inside.
+  pbl_test_assert_eq(swap_layer_touch_fling_target(-20, 0, 1000, &duration), 0);
+  pbl_test_assert_eq(swap_layer_touch_fling_target(1020, 0, 1000, &duration), 1000);
+}
+
+PBL_TEST(swap_layer_touch, edge_swipe_starts_in_bottom_strip_moving_up) {
+  // The strip is the bottom 26 px of the screen.
+  pbl_test_assert(swap_layer_touch_is_edge_swipe(200 - 26, -12, 200));
+  pbl_test_assert(swap_layer_touch_is_edge_swipe(199, -12, 200));
+  pbl_test_assert(!swap_layer_touch_is_edge_swipe(200 - 27, -12, 200));
+  // Moving down from the strip is an ordinary drag.
+  pbl_test_assert(!swap_layer_touch_is_edge_swipe(190, 12, 200));
 }
 
 // =============================================================================================
@@ -380,42 +445,15 @@ PBL_TEST(swap_layer_touch, hold_swap_curve) {
 }
 
 // =============================================================================================
-// The settle target (page quantization for round text flow).
+// The settle target of a cancelled pan.
 // =============================================================================================
 
-PBL_TEST(swap_layer_touch, settle_offset_free_when_no_page) {
-  // page_h = 0 (rect): the settle target is the plain clamped offset.
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(100, 30, TEST_MAX_DY, 0), 70);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(100, -30, TEST_MAX_DY, 0), 130);
+PBL_TEST(swap_layer_touch, settle_offset_is_clamped) {
+  pbl_test_assert_eq(swap_layer_touch_settle_offset(100, 30, TEST_MAX_DY), 70);
+  pbl_test_assert_eq(swap_layer_touch_settle_offset(100, -30, TEST_MAX_DY), 130);
   // Clamped at both edges.
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, 30, TEST_MAX_DY, 0), 0);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(TEST_MAX_DY, -30, TEST_MAX_DY, 0), TEST_MAX_DY);
-}
-
-PBL_TEST(swap_layer_touch, settle_offset_quantizes_to_pages) {
-  // page_h = 100 (round): the settle target lands on the nearest page boundary, so the circular
-  // text flow — computed for page-aligned rest positions — matches the content again.
-  const int16_t page = 100;
-  // Below half a page rounds back to the current page; at/above half advances.
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, -49, TEST_MAX_DY, page), 0);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, -50, TEST_MAX_DY, page), 100);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, -149, TEST_MAX_DY, page), 100);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, -150, TEST_MAX_DY, page), 200);
-  // Quantization applies from any base, not only page-aligned ones (a cancelled pan settles from
-  // wherever the finger left the content).
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(130, 0, TEST_MAX_DY, page), 100);
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(170, 0, TEST_MAX_DY, page), 200);
-}
-
-PBL_TEST(swap_layer_touch, settle_offset_never_rests_in_peek) {
-  // max_dy may include the next-notification peek (not a page multiple). A target in the peek zone
-  // must land on the last whole page below max_dy, never at the off-grid clamped maximum.
-  const int16_t page = 100;
-  const int16_t max_dy_with_peek = 230; // two whole pages + 30px peek
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(200, -25, max_dy_with_peek, page), 200);
-  // Even the hardest pull that still settles (just short of the over-pull swap threshold, clamped
-  // to max_dy and past the nearest-page midpoint) stays on the last page.
-  pbl_test_assert_eq(swap_layer_touch_settle_offset(200, -70, max_dy_with_peek, page), 200);
+  pbl_test_assert_eq(swap_layer_touch_settle_offset(0, 30, TEST_MAX_DY), 0);
+  pbl_test_assert_eq(swap_layer_touch_settle_offset(TEST_MAX_DY, -30, TEST_MAX_DY), TEST_MAX_DY);
 }
 
 // =============================================================================================
@@ -668,4 +706,56 @@ PBL_TEST(swap_layer_touch, deregister_mid_gesture_clears_target) {
   swap_layer_touch_deregister(&fs.swap);
   pbl_test_assert(!swap_layer_touch_is_gesture_target(&fs.swap));
   pbl_test_assert(s_touch_nav_state.swap_head == nullptr);
+}
+
+// A pan beyond the bottom edge follows the finger at a third (rubber band) instead of stopping.
+PBL_TEST(swap_layer_touch, dispatch_pan_rubber_bands_past_bottom) {
+  prv_live_state_setup();
+  FakeSwap fs;
+  prv_attach_and_register(&fs, 168, 200, false); // max_dy = 32
+  prv_drive(TouchEvent_Touchdown, 72, 150);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, 130); // pan Starts (base 0)
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, 38); // 92 px past the start: raw offset 92
+  pbl_test_assert_eq(prv_offset(&fs), 32 + (92 - 32) / 3);
+  prv_drive(TouchEvent_Liftoff, 0, 0);
+  swap_layer_touch_deregister(&fs.swap);
+}
+
+// A pan that starts in the bottom edge strip moving up does not scroll the content.
+PBL_TEST(swap_layer_touch, dispatch_edge_swipe_does_not_scroll) {
+  prv_live_state_setup();
+  FakeSwap fs;
+  prv_attach_and_register(&fs, 168, 400, false);
+  prv_drive(TouchEvent_Touchdown, 72, PBL_DISPLAY_HEIGHT - 10);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, PBL_DISPLAY_HEIGHT - 30);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, PBL_DISPLAY_HEIGHT - 70);
+  pbl_test_assert(fs.swap.touch.edge);
+  pbl_test_assert_eq(prv_offset(&fs), 0);
+  prv_drive(TouchEvent_Liftoff, 0, 0);
+  pbl_test_assert(!fs.swap.touch.edge);
+  swap_layer_touch_deregister(&fs.swap);
+}
+
+// A flick keeps the content moving after liftoff, further than the finger took it.
+PBL_TEST(swap_layer_touch, dispatch_flick_coasts) {
+  prv_live_state_setup();
+  FakeSwap fs;
+  prv_attach_and_register(&fs, 168, 1000, false);
+  prv_drive(TouchEvent_Touchdown, 72, 150);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, 130);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, 100);
+  prv_advance_ms(20);
+  prv_drive(TouchEvent_PositionUpdate, 72, 70);
+  const int16_t at_liftoff = prv_offset(&fs);
+  prv_advance_ms(10);
+  prv_drive(TouchEvent_Liftoff, 0, 0);
+  pbl_test_assert(fs.swap.scrolling);
+  pbl_test_assert(fs.swap.scroll_target > at_liftoff + 50);
+  swap_layer_touch_deregister(&fs.swap);
 }
