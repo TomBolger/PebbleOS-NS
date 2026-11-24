@@ -11,6 +11,7 @@
 #include <pebble/applib/preferred_content_size.h>
 #include <pebble/applib/ui/animation_interpolate.h>
 #include <pebble/applib/ui/window_private.h>
+#include <pebble/apps/system/notifications_shade.h>
 #include <pebble/apps/system/timeline/peek_layer.h>
 #include <pebble/popups/notifications/notification_window.h>
 #include <pebble/popups/notifications/notifications_presented_list.h>
@@ -50,6 +51,22 @@ bool alerts_preferences_get_notification_alternative_design(void) {
 
 DndNotificationMode alerts_preferences_dnd_get_show_notifications(void) {
   return DndNotificationModeShow;
+}
+
+// The popup pages on into the notifications app's list: none here.
+void notification_shade_init_with_prefs(NotificationShade *shade) {
+  *shade = (NotificationShade){};
+}
+void notification_shade_load_storage(NotificationShade *shade) {
+}
+uint16_t notification_shade_count(const NotificationShade *shade) {
+  return 0;
+}
+const NotificationShadeEntry *notification_shade_item(const NotificationShade *shade,
+                                                      uint16_t index) {
+  return nullptr;
+}
+void notification_shade_deinit(NotificationShade *shade) {
 }
 
 bool alerts_preferences_dnd_get_auto_dismiss(void) {
@@ -1585,4 +1602,23 @@ PBL_TEST(notification_window, banner_round_geometry) {
                          NOTIFICATION_TINY_RESOURCE_HEIGHT / 2,
                      center.y);
 #endif
+}
+
+PBL_TEST(notification_window, presented_list_append) {
+  notifications_presented_list_init();
+  Uuid a = {1}, b = {2}, c = {3};
+  notifications_presented_list_add(&a, NotificationMobile);
+  // The rest of the list goes after what is presented, once each.
+  notifications_presented_list_append(&b, NotificationMobile);
+  notifications_presented_list_append(&a, NotificationMobile);
+  notifications_presented_list_append(&c, NotificationMobile);
+  pbl_test_assert_eq(notifications_presented_list_count(), 3);
+  pbl_test_assert(uuid_equal(notifications_presented_list_first(), &a));
+  pbl_test_assert(uuid_equal(notifications_presented_list_relative(&a, 1), &b));
+  pbl_test_assert(uuid_equal(notifications_presented_list_relative(&a, 2), &c));
+  // A notification arriving again moves to the front.
+  notifications_presented_list_add(&c, NotificationMobile);
+  pbl_test_assert(uuid_equal(notifications_presented_list_first(), &c));
+  pbl_test_assert_eq(notifications_presented_list_count(), 3);
+  notifications_presented_list_deinit(nullptr, nullptr);
 }
