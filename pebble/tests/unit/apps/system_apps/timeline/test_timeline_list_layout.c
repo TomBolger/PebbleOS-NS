@@ -65,7 +65,7 @@ static void prv_assert_out_at_edges(const TimelineListPin *pins, const int16_t *
 
 static void prv_arrange(const TimelineListGeometry *geometry, const TimelineListPin *pins,
                         int num_pins, int selected, int16_t *tops, bool *shown) {
-  timeline_list_arrange(geometry, pins, num_pins, selected, 0 /* scroll */, tops, shown);
+  timeline_list_arrange(geometry, pins, num_pins, selected, tops, shown);
 }
 
 PBL_TEST(timeline_list_layout, selected_rests_on_anchor) {
@@ -140,6 +140,32 @@ PBL_TEST(timeline_list_layout, tall_details_push_neighbours_off) {
   pbl_test_assert(shown[0] && !shown[2]);
 }
 
+PBL_TEST(timeline_list_layout, wheel_keeps_neighbours_beside) {
+  // Pins that show however far off screen stay the gap from the selected pin, as on a wheel
+  TimelineListPin pin = prv_pin(200);
+  pin.anchor_y = 20;
+  TimelineListPin neighbour = prv_pin(120);
+  neighbour.reach_top = TIMELINE_LIST_REACH_ANY_TOP;
+  neighbour.reach_bottom = TIMELINE_LIST_REACH_ANY_BOTTOM;
+  const TimelineListPin pins[] = {neighbour, pin, neighbour};
+  int16_t tops[3];
+  bool shown[3];
+  prv_arrange(&s_centered, pins, 3, 1, tops, shown);
+  pbl_test_assert(shown[0] && shown[2]);
+  pbl_test_assert_eq(tops[1] + 20, HEIGHT / 2);
+  pbl_test_assert_eq(tops[0] + 120 + GAP, tops[1]);
+  pbl_test_assert(tops[0] < 0);
+  pbl_test_assert_eq(tops[1] + 200 + GAP, tops[2]);
+  pbl_test_assert(tops[2] >= HEIGHT);
+  // With room, they still rest out at the edges
+  neighbour.height = 80;
+  const TimelineListPin short_pins[] = {neighbour, prv_pin(20), neighbour};
+  prv_arrange(&s_centered, short_pins, 3, 1, tops, shown);
+  pbl_test_assert(shown[0] && shown[2]);
+  pbl_test_assert_eq(tops[0], EDGE);
+  pbl_test_assert_eq(tops[2] + 80, HEIGHT - EDGE);
+}
+
 PBL_TEST(timeline_list_layout, top_room_pushes_previous_off) {
   // Aligned to the top, the selected pin and the next fit, but not with the previous one
   const TimelineListPin pins[] = {prv_pin(50), prv_pin(140), prv_pin(50)};
@@ -176,59 +202,6 @@ PBL_TEST(timeline_list_layout, neighbours_stay_together) {
   prv_assert_stacked(pins, 2, tops);
   pbl_test_assert_eq(tops[4] + 20, HEIGHT - EDGE);
   prv_assert_stacked(pins + 3, 2, tops + 3);
-}
-
-PBL_TEST(timeline_list_layout, whole_screen_anchored) {
-  // A selected pin that does not fit below its anchor takes the screen from there, page after page
-  TimelineListPin pin = prv_pin(200);
-  pin.anchor_y = 20;
-  const TimelineListPin pins[] = {prv_cut_pin(30), pin, prv_cut_pin(30)};
-  bool whole;
-  const int16_t top = timeline_list_selected_top(&s_centered, pins, 3, 1, &whole);
-  pbl_test_assert(whole);
-  pbl_test_assert_eq(top + 20, HEIGHT / 2);
-  const int16_t page = timeline_list_page_height(&s_centered);
-  pbl_test_assert_eq(page, HEIGHT);
-  const int16_t max_scroll = timeline_list_max_scroll(top + 200, page);
-  pbl_test_assert_eq(max_scroll, HEIGHT);
-  // The next pin comes in at its end
-  int16_t tops[3];
-  bool shown[3];
-  timeline_list_arrange(&s_centered, pins, 3, 1, max_scroll, tops, shown);
-  pbl_test_assert_eq(tops[1], top - max_scroll);
-  pbl_test_assert(shown[2]);
-  pbl_test_assert(!shown[0]);
-}
-
-PBL_TEST(timeline_list_layout, whole_screen_top) {
-  TimelineListGeometry geometry = s_top;
-  geometry.page_top = -4;
-  const TimelineListPin pins[] = {prv_pin(30), prv_pin(2 * HEIGHT - 100), prv_pin(30)};
-  bool whole;
-  pbl_test_assert_eq(timeline_list_selected_top(&geometry, pins, 3, 1, &whole), -4);
-  pbl_test_assert(whole);
-  int16_t tops[3];
-  bool shown[3];
-  prv_arrange(&geometry, pins, 3, 1, tops, shown);
-  pbl_test_assert(!shown[0] && !shown[2]);
-  const int16_t max_scroll = timeline_list_max_scroll(-4 + pins[1].height, HEIGHT);
-  timeline_list_arrange(&geometry, pins, 3, 1, max_scroll, tops, shown);
-  pbl_test_assert_eq(tops[1], -4 - max_scroll);
-  pbl_test_assert(shown[2]);
-  // A pin that fits on the screen but not between the margins takes the whole screen too
-  const TimelineListPin fits[] = {prv_pin(30), prv_pin(HEIGHT - MARGIN), prv_pin(30)};
-  pbl_test_assert_eq(timeline_list_selected_top(&geometry, fits, 3, 1, &whole), -4);
-  pbl_test_assert(whole);
-}
-
-PBL_TEST(timeline_list_layout, max_scroll) {
-  // Text that fits on a page does not scroll
-  pbl_test_assert_eq(timeline_list_max_scroll(100, 120), 0);
-  pbl_test_assert_eq(timeline_list_max_scroll(120, 120), 0);
-  // One line past the page is a whole page more, so that pages line up with the page frame
-  pbl_test_assert_eq(timeline_list_max_scroll(121, 120), 120);
-  pbl_test_assert_eq(timeline_list_max_scroll(240, 120), 120);
-  pbl_test_assert_eq(timeline_list_max_scroll(241, 120), 240);
 }
 
 PBL_TEST(timeline_list_layout, stack_around_run) {

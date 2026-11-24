@@ -14,5 +14,18 @@ int64_t timeline_animation_interpolate_moook_soft(int32_t normalized, int64_t fr
 int64_t timeline_animation_interpolate_moook_second_half(int32_t normalized, int64_t from,
                                                          int64_t to);
 
+//! Linear frames the moves of the round list of pins travel over instead, between the same Moook
+//! ease in and landing: the list carries pins round the bezel and off screen, and they are seen
+//! leaving
+#define TIMELINE_ROUND_LIST_NUM_MOOOK_FRAMES_MID 5
+#define TIMELINE_ROUND_LIST_UP_DOWN_ANIMATION_DURATION_MS \
+  (interpolate_moook_soft_duration(TIMELINE_ROUND_LIST_NUM_MOOOK_FRAMES_MID))
+
+int64_t timeline_animation_interpolate_round_list_moook_soft(int32_t normalized, int64_t from,
+                                                             int64_t to);
+
+int64_t timeline_animation_interpolate_round_list_moook_second_half(int32_t normalized,
+                                                                    int64_t from, int64_t to);
+
 void timeline_animation_layer_stopped_cut_to_end(Animation *animation, bool finished,
                                                  void *context);
