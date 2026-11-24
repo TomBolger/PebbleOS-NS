@@ -592,9 +592,9 @@ static int16_t prv_get_swap_layer_height(void) {
   return PBL_DISPLAY_HEIGHT - prv_notif_status_bar_height();
 }
 
-//! Height of one page of notification text: the swap layer minus the arrow at its bottom.
+//! Height of one page of notification text: the whole swap layer, which has no arrow below.
 static int16_t prv_get_page_height(void) {
-  return prv_get_swap_layer_height() - LAYOUT_ARROW_HEIGHT;
+  return prv_get_swap_layer_height();
 }
 
 #if NOTIFICATION_IMAGE_SUPPORTED
@@ -602,29 +602,6 @@ static int16_t prv_get_page_height(void) {
 //! the default content size, which leaves the image touching the body text.
 #define NOTIFICATION_IMAGE_PADDING       (8)
 #define NOTIFICATION_IMAGE_CORNER_RADIUS (4)
-
-#if PBL_ROUND
-//! Round cards page in fixed steps and the usable width narrows towards the top and bottom of the
-//! circle, so the image takes a page of its own and sits centred in it.
-#define NOTIFICATION_IMAGE_CIRCLE_INSET (8)
-#define NOTIFICATION_IMAGE_RADIUS       (PBL_DISPLAY_HEIGHT / 2 - NOTIFICATION_IMAGE_CIRCLE_INSET)
-
-//! Whether a `width`-wide image of this aspect, centred in its page, clears the bezel.
-//!
-//! Checking the rectangle's own corners against the circle rather than bounding it by the inscribed
-//! square: a landscape photo is far wider than the square that fits the same circle, and photos are
-//! mostly landscape.
-static bool prv_image_fits_circle(int16_t width, uint8_t aspect) {
-  const int32_t half_w = width / 2;
-  const int32_t half_h = ((int32_t)width * aspect) / 32;
-  // The image's page sits between the status bar and the paging arrow, so its centre is a few
-  // pixels below the circle's own centre.
-  const int32_t page_centre_y = prv_notif_status_bar_height() + prv_get_page_height() / 2;
-  const int32_t dy = PBL_ABS(page_centre_y - PBL_DISPLAY_HEIGHT / 2) + half_h;
-  const int32_t r = NOTIFICATION_IMAGE_RADIUS;
-  return (half_w * half_w) + (dy * dy) <= (r * r);
-}
-#endif
 
 //! Clamped height/width in sixteenths of the image the phone holds, or 0 for none. Clamping bounds
 //! the band a malformed attribute can reserve.
@@ -640,16 +617,7 @@ static uint8_t prv_image_aspect(const NotificationLayout *layout) {
 //! do — and so the requester and the renderer ask for the same thing.
 static GSize prv_image_size(const NotificationLayout *layout, int16_t width) {
   const uint8_t aspect = prv_image_aspect(layout);
-  GSize size = {width, (width * aspect) / 16};
-#if PBL_ROUND
-  // Shrink to the widest that still clears the bezel. Bounded by the content width, so this is a
-  // few dozen integer comparisons at most, and the result is cached with the node's size.
-  while (size.w > 0 && !prv_image_fits_circle(size.w, aspect)) {
-    size.w--;
-    size.h = (size.w * aspect) / 16;
-  }
-#endif
-  return size;
+  return (GSize){width, (width * aspect) / 16};
 }
 
 static void prv_image_node_callback(GContext *ctx, const GRect *box,
@@ -657,23 +625,7 @@ static void prv_image_node_callback(GContext *ctx, const GRect *box,
                                     void *user_data) {
   NotificationLayout *layout = user_data;
   const GSize image = prv_image_size(layout, box->size.w);
-  GSize band = {box->size.w, image.h};
-  GPoint origin = box->origin;
-
-#if PBL_ROUND
-  // Give the image a page to itself: a fixed-height band that straddled a page seam would be
-  // sliced in half, since paging only knows how to break text.
-  if (config && config->paging && config->page_frame->size.h > 0) {
-    const int16_t page_h = config->page_frame->size.h;
-    const int16_t page_y =
-        config->origin_on_screen->y + box->origin.y - config->page_frame->origin.y;
-    const int16_t into_page = (page_y > 0) ? (page_y % page_h) : 0;
-    const int16_t skip = into_page ? (page_h - into_page) : 0;
-    band.h = skip + page_h;
-    origin.y += skip + (page_h - image.h) / 2;
-  }
-#endif
-  origin.x += (band.w - image.w) / 2;
+  const GPoint origin = box->origin;
 
   if (render) {
     const Uuid *item_id = &layout->info.item->header.id;
@@ -696,7 +648,7 @@ static void prv_image_node_callback(GContext *ctx, const GRect *box,
     notification_image_unlock();
   }
   if (size_out) {
-    *size_out = band;
+    *size_out = image;
   }
 }
 
@@ -1478,12 +1430,10 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
 
   layout->view_size.h += LAYOUT_TOP_BANNER_HEIGHT;
 
-#if PBL_ROUND
-  // Room at the bottom for the arrow to the next card, and never shorter than the swap layer.
-  layout->view_size.h += CARD_BOTTOM_PADDING + LAYOUT_ARROW_HEIGHT;
-  layout->view_size.h = PBL_MAX(layout->view_size.h, page_height + LAYOUT_ARROW_HEIGHT);
-#else
+  // Some room at the bottom, and on round never shorter than the swap layer.
   layout->view_size.h += CARD_BOTTOM_PADDING;
+#if PBL_ROUND
+  layout->view_size.h = PBL_MAX(layout->view_size.h, page_height);
 #endif
 }
 
