@@ -28,6 +28,16 @@ pebble_unit_test(test_menu_layer_round
     pebble/src/applib/ui/menu_layer_round.c
 )
 
+pebble_unit_test(test_pill_action_menu
+  MODULES gtypes menu_layer
+  SOURCES
+    pebble/src/applib/ui/action_menu_window.c
+    pebble/src/applib/ui/layer.c
+    pebble/src/applib/ui/pill_action_menu.c
+    pebble/tests/unit/support/stubs/stubs_animation.c
+  PLATFORMS gabbro
+)
+
 pebble_unit_test(test_layer_rect
   SOURCES
     pebble/src/applib/graphics/graphics_private_raw.c
