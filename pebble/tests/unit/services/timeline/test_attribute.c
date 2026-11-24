@@ -796,3 +796,28 @@ PBL_TEST(attribute, weather_pin_kind_deserializes) {
   pbl_test_assert_eq(result.num_attributes, 2);
   pbl_test_assert_eq(attribute_get_uint8(&result, AttributeIdWeatherPinKind, 0), 2);
 }
+
+PBL_TEST(attribute, notification_section_and_stack_deserialize) {
+  static const uint8_t serialized[] = {
+    0x36, // AttributeIdNotificationSection
+    0x01, 0x00, (2 << 2) | 2,
+    0x37, // AttributeIdStackId
+    0x04, 0x00, 0x78,         0x56, 0x34, 0x12,
+  };
+  const uint8_t num_attributes = 2;
+  const uint8_t *end = serialized + sizeof(serialized);
+  bool has_attribute[NumAttributeIds] = {};
+  pbl_test_assert_eq(
+      attribute_check_serialized_list(serialized, end, num_attributes, has_attribute), true);
+  pbl_test_assert_eq(has_attribute[AttributeIdNotificationSection], true);
+  pbl_test_assert_eq(has_attribute[AttributeIdStackId], true);
+
+  Attribute attribute_buffer[num_attributes];
+  char data_buffer[16];
+  AttributeList result;
+  pbl_test_assert_eq(prv_deserialize(serialized, sizeof(serialized), num_attributes,
+                                     attribute_buffer, data_buffer, sizeof(data_buffer), &result),
+                     true);
+  pbl_test_assert_eq(attribute_get_uint8(&result, AttributeIdNotificationSection, 0), (2 << 2) | 2);
+  pbl_test_assert_eq(attribute_get_uint32(&result, AttributeIdStackId, 0), 0x12345678);
+}
