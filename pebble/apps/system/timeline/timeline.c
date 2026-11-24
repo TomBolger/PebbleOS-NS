@@ -490,6 +490,20 @@ static void prv_up_down_stopped(Animation *animation, bool finished, void *conte
   }
 }
 
+//! How long a move between pins takes, and its curve, the second half of it if it cuts in on
+//! another move: the round list of pins travels longer between the same ease in and landing
+static uint32_t prv_up_down_curve(TimelineAppData *data, bool hasted,
+                                  InterpolateInt64Function *interpolate) {
+  if (PBL_IF_ROUND_ELSE(data->timeline_layer.compact, false)) {
+    *interpolate = hasted ? timeline_animation_interpolate_round_list_moook_second_half
+                          : timeline_animation_interpolate_round_list_moook_soft;
+    return TIMELINE_ROUND_LIST_UP_DOWN_ANIMATION_DURATION_MS;
+  }
+  *interpolate = hasted ? timeline_animation_interpolate_moook_second_half
+                        : timeline_animation_interpolate_moook_soft;
+  return TIMELINE_UP_DOWN_ANIMATION_DURATION_MS;
+}
+
 static void prv_hide_day_sep_stopped(Animation *animation, bool finished, void *context) {
   TimelineAppData *data = context;
   if (!finished || !prv_set_state(data, TimelineAppStateStationary)) {
@@ -499,9 +513,10 @@ static void prv_hide_day_sep_stopped(Animation *animation, bool finished, void *
   data->current_animation = nullptr;
   prv_update_timeline_layer(data);
 
-  Animation *move_animation = timeline_layer_create_up_down_animation(
-      &data->timeline_layer, TIMELINE_UP_DOWN_ANIMATION_DURATION_MS / 2,
-      timeline_animation_interpolate_moook_second_half);
+  InterpolateInt64Function interpolate;
+  const uint32_t duration = prv_up_down_curve(data, true /* hasted */, &interpolate);
+  Animation *move_animation =
+      timeline_layer_create_up_down_animation(&data->timeline_layer, duration / 2, interpolate);
   animation_set_handlers(move_animation,
                          (AnimationHandlers){
                            .stopped = prv_up_down_stopped,
@@ -607,9 +622,7 @@ static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *conte
 
   int new_idx;
   bool has_new;
-  if (timeline_layer_scroll_selected(&data->timeline_layer, (button == BUTTON_ID_DOWN))) {
-    // The selected pin continues off screen, so it is read through before moving on
-  } else if (next) {
+  if (next) {
     if (!timeline_model_iter_next(&new_idx, &has_new)) {
       prv_set_state(data, TimelineAppStateStationary);
       goto done;
@@ -635,10 +648,8 @@ static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *conte
 
   // If we interrupted a previous scroll, hasten this scroll
   const bool is_hasted = !was_stationary;
-  const uint32_t duration = TIMELINE_UP_DOWN_ANIMATION_DURATION_MS;
-  const InterpolateInt64Function interpolate =
-      is_hasted ? timeline_animation_interpolate_moook_second_half
-                : timeline_animation_interpolate_moook_soft;
+  InterpolateInt64Function interpolate;
+  const uint32_t duration = prv_up_down_curve(data, is_hasted, &interpolate);
   Animation *move_animation =
       timeline_layer_create_up_down_animation(&data->timeline_layer, duration, interpolate);
 
@@ -1077,6 +1088,12 @@ static void prv_timeline_window_unload(Window *window) {
   prv_cleanup_timer(&data->day_separator_timer_id);
 }
 
+//! Whether the pins slide back from a card with the sidebar, text and icons, as the round list's
+//! belong to its arc, rather than bouncing in after it while the card's icon flies to the pin
+static bool prv_pins_return_with_sidebar(TimelineAppData *data) {
+  return PBL_IF_ROUND_ELSE(data->timeline_layer.compact, false);
+}
+
 static void prv_back_from_card_stopped(Animation *animation, bool finished, void *context) {
   TimelineAppData *data = context;
   if (!finished || !prv_set_state(data, TimelineAppStateStationary)) {
@@ -1087,6 +1104,10 @@ static void prv_back_from_card_stopped(Animation *animation, bool finished, void
 
   data->current_animation = nullptr;
   prv_update_timeline_layer(data);
+  if (prv_pins_return_with_sidebar(data)) {
+    // They came back with the sidebar and its bounce
+    return;
+  }
 
   Animation *layer_bounce =
       timeline_layer_create_bounce_back_animation(&data->timeline_layer, GPoint(1, 0));
@@ -1117,11 +1138,13 @@ Animation *timeline_animate_back_from_card(void) {
 
   animation_unschedule(data->current_animation);
 
-  timeline_layer_set_layouts_hidden(&data->timeline_layer, true);
+  if (!prv_pins_return_with_sidebar(data)) {
+    timeline_layer_set_layouts_hidden(&data->timeline_layer, true);
+  }
   window_set_background_color(&data->timeline_window, GColorWhite);
 
   TimelineLayout *pin_timeline_layout = timeline_layer_get_current_layout(&data->timeline_layer);
-  if (pin_timeline_layout) {
+  if (pin_timeline_layout && !prv_pins_return_with_sidebar(data)) {
     // animation the pin icon
     TimelineItemLayer *item_layer = &data->pin_window.item_detail_layer;
     timeline_layout_transition_card_to_pin(item_layer->timeline_layout, pin_timeline_layout);
