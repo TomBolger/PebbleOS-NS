@@ -717,6 +717,24 @@ PBL_TEST(weather_app_layout, golden_hour_comes_before_the_sunset) {
   pbl_test_assert_eq(weather_sun_golden_minutes(INT16_MIN, INT16_MIN, 0), -1);
 }
 
+PBL_TEST(weather_app_layout, daylight_tells_the_midnight_sun_from_the_polar_night) {
+  fake_rtc_init(0, 1781956800); // 2026-06-20 12:00 UTC
+  // London: sunrise to sunset
+  const int sunrise = weather_sun_sunrise_minutes(5150, -12, 60);
+  const int sunset = weather_sun_sunset_minutes(5150, -12, 60);
+  const int daylight = weather_sun_daylight_minutes(5150, -12, 60);
+  pbl_test_assert(daylight > 16 * 60 && daylight < 17 * 60);
+  pbl_test_assert(PBL_ABS(sunset - sunrise - daylight) <= 1);
+  // Longyearbyen under the midnight sun, then in the polar night: the sunrise and sunset meet
+  // either way, the day length tells which
+  pbl_test_assert_eq(weather_sun_daylight_minutes(7822, 1565, 120), 24 * 60);
+  fake_rtc_init(0, 1797854400); // 2026-12-21 12:00 UTC
+  pbl_test_assert_eq(weather_sun_daylight_minutes(7822, 1565, 60), 0);
+  pbl_test_assert_eq(weather_sun_sunrise_minutes(7822, 1565, 60),
+                     weather_sun_sunset_minutes(7822, 1565, 60));
+  pbl_test_assert_eq(weather_sun_daylight_minutes(INT16_MIN, INT16_MIN, 0), -1);
+}
+
 PBL_TEST(weather_app_layout, copy_text_cuts_on_character_boundary) {
   char buf[8];
   weather_copy_text(buf, sizeof(buf), "Oslo");
