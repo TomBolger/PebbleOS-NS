@@ -119,3 +119,8 @@ pebble_unit_test(test_timeline_no_events
   DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
   TEST_IMAGES
 )
+
+pebble_unit_test(test_timeline_list_layout
+  SOURCES
+    pebble/src/apps/system/timeline/list_layout.c
+)
