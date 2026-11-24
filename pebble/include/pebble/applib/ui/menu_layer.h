@@ -525,6 +525,11 @@ typedef struct MenuLayer {
   bool round_pill_highlight : 1;
 
   //! @internal
+  //! Round only: leave the highlight pill out, drawing the selected row in the normal colours,
+  //! without changing the layout, see menu_layer_set_round_pill_hidden().
+  bool round_pill_hidden : 1;
+
+  //! @internal
   //! Opens the row a tap selected, see \ref touch_press_pending. Carved from \ref padding.
   AppTimer *touch_press_timer;
 
