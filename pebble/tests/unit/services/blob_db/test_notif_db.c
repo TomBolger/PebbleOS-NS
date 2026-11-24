@@ -175,3 +175,31 @@ PBL_TEST(notif_db, redelivery_after_dismissal_without_sync) {
   pbl_test_assert_eq(fake_kernel_services_notifications_ancs_notifications_count(), 1);
   pbl_test_assert_eq(fake_kernel_services_notifications_acted_upon_count(), 0);
 }
+
+PBL_TEST(notif_db, redelivery_unchanged) {
+  SerializedTimelineItemHeader hdr = {
+    .common = {
+      .ancs_uid = 1,
+      .layout = 0,
+      .flags = 0,
+      .timestamp = 0,
+    },
+  };
+  uuid_generate(&hdr.common.id);
+  pbl_test_assert_eq(notif_db_insert((uint8_t *)&hdr, UUID_SIZE, (uint8_t *)&hdr, sizeof(hdr)), 0);
+  pbl_test_assert_eq(notif_db_insert((uint8_t *)&hdr, UUID_SIZE, (uint8_t *)&hdr, sizeof(hdr)), 0);
+  pbl_test_assert_eq(fake_kernel_services_notifications_ancs_notifications_count(), 1);
+  pbl_test_assert_eq(fake_kernel_services_notifications_acted_upon_count(), 0);
+
+  // Status bits the watch set are kept when the phone sends the notification again.
+  hdr.common.status = TimelineItemStatusRead;
+  pbl_test_assert_eq(notif_db_insert((uint8_t *)&hdr, UUID_SIZE, (uint8_t *)&hdr, sizeof(hdr)), 0);
+  pbl_test_assert_eq(fake_kernel_services_notifications_acted_upon_count(), 1);
+  hdr.common.status = 0;
+  pbl_test_assert_eq(notif_db_insert((uint8_t *)&hdr, UUID_SIZE, (uint8_t *)&hdr, sizeof(hdr)), 0);
+  pbl_test_assert_eq(fake_kernel_services_notifications_acted_upon_count(), 1);
+
+  uint8_t status;
+  pbl_test_assert(notification_storage_get_status(&hdr.common.id, &status));
+  pbl_test_assert_eq(status, TimelineItemStatusRead);
+}
