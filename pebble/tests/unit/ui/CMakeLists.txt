@@ -364,7 +364,6 @@ pebble_unit_test(test_notification_window
     pebble/src/applib/ui/window.c
     pebble/src/apps/system/timeline/peek_layer.c
     pebble/src/apps/system/timeline/text_node.c
-    pebble/src/popups/notifications/notification_round_actions.c
     pebble/src/popups/notifications/notification_window.c
     pebble/src/popups/notifications/notifications_presented_list.c
     pebble/src/services/notifications/notification_image.c
