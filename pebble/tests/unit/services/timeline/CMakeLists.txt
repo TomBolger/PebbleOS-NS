@@ -99,9 +99,11 @@ pebble_unit_test(test_timeline_layouts
     pebble/tests/unit/support/fakes/fake_tz_storage.c
     pebble/tests/unit/support/fixtures/resources/timeline_resource_table.auto.c
     pebble/tests/unit/support/fixtures/screen_grid.c
+    pebble/tests/unit/support/fakes/fake_animation.c
     pebble/tests/unit/support/stubs/stubs_animation.c
     pebble/src/apps/system/timeline/pin_window.c
     pebble/src/popups/timeline/timeline_item_layer.c
+    pebble/src/services/timeline/swap_layer.c
     pebble/src/services/timeline/alarm_layout.c
     pebble/src/services/timeline/attribute.c
     pebble/src/services/timeline/calendar_layout.c
