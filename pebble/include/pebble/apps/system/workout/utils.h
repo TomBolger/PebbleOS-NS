@@ -12,3 +12,8 @@ const char *workout_utils_get_name_for_activity(ActivitySessionType type);
 const char *workout_utils_get_detection_text_for_activity(ActivitySessionType type);
 
 bool workout_utils_find_ongoing_activity_session(ActivitySession *session_out);
+
+//! Notes the workouts were opened, as the phone syncs it, showing how to wear the watch for its
+//! heart rate the first time: on opening the Workout app, or on round the Health app's Workout
+//! section, which has the workouts in its place
+void workout_utils_note_app_opened(void);

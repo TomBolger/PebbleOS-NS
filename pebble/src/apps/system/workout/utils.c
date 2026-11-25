@@ -9,10 +9,19 @@
 
 #include <pebble/applib/app_malloc.h>
 #include <pebble/apps/system/workout/utils.h>
+#include <pebble/popups/health_tracking_ui.h>
 #include <pebble/services/activity/activity.h>
+#include <pebble/services/activity/activity_private.h>
 #include <pebble/services/activity/workout_service.h>
 #include <pebble/services/timeline/timeline.h>
+#include <resource/resource_ids.auto.h>
 #include <resource/timeline_resource_ids.auto.h>
+
+// Workout app versions
+// 0: Invalid (app was never opened)
+// 1: Initial version
+// 2: Pausing takes a double press
+#define CURRENT_WORKOUT_APP_VERSION 2
 
 static TimelineItem *prv_create_abandoned_workout_notification(void) {
   const char *msg = pbl_i18n_noop(
@@ -156,4 +165,24 @@ bool workout_utils_find_ongoing_activity_session(ActivitySession *session_out) {
   app_free(sessions);
 
   return found_session;
+}
+
+void workout_utils_note_app_opened(void) {
+  const uint8_t opened_version = activity_prefs_get_workout_app_opened_version();
+  if (opened_version < 2) {
+    /// Workout app tip after pausing changed to a double press
+    static const char *msg = pbl_i18n_noop(
+        "To pause a workout, double-press the pause button. This stops accidental pauses.");
+    health_tracking_ui_show_message(RESOURCE_ID_WORKOUT_APP_RUN_TINY, msg, true);
+  }
+
+  if (activity_is_hrm_present() && opened_version < 1) {
+    /// Workout app first use text
+    static const char *msg = pbl_i18n_noop(
+        "Wear your watch snug and 2 fingers' width above "
+        "your wrist bone for best results.");
+    health_tracking_ui_show_message(RESOURCE_ID_WORKOUT_APP_HR_PULSE_TINY, msg, true);
+  }
+
+  activity_prefs_set_workout_app_opened_version(CURRENT_WORKOUT_APP_VERSION);
 }

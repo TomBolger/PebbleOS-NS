@@ -956,6 +956,31 @@ PBL_TEST(health_orbit_view, detected_workout_is_taken_over) {
   pbl_test_assert_eq(s_view->workout.workout.steps, 1874);
 }
 
+PBL_TEST(health_orbit_view, workout_app_opens_the_workout_section) {
+  // Nothing going on: the Workout card
+  s_launch_args = ((HealthLaunchArgs){.card_type = HealthCardType_Workout}).args;
+  HealthOrbitView *view = health_orbit_view_create(&s_data);
+  pbl_test_assert_eq(view->section, HealthOrbitSectionWorkout);
+  pbl_test_assert(!view->week);
+  health_orbit_view_destroy(view);
+  // A workout going on: straight to it
+  s_data = (HealthData){};
+  prv_set_run();
+  view = health_orbit_view_create(&s_data);
+  pbl_test_assert(view->week);
+  pbl_test_assert_eq(view->list, HealthOrbitListWorkout);
+  pbl_test_assert_eq(view->workout.status, HealthOrbitWorkoutStatusRunning);
+  health_orbit_view_destroy(view);
+  // Asked to end it: ended, its summary shown
+  s_launch_args =
+      ((HealthLaunchArgs){.card_type = HealthCardType_Workout, .end_workout = true}).args;
+  view = health_orbit_view_create(&s_data);
+  pbl_test_assert(!s_workout.ongoing);
+  pbl_test_assert_eq(view->workout.status, HealthOrbitWorkoutStatusComplete);
+  pbl_test_assert_eq(view->workout.workout.steps, 3912);
+  health_orbit_view_destroy(view);
+}
+
 PBL_TEST(health_orbit_view, workout_card_follows_the_workout_every_second) {
   prv_render_workout();
   pbl_test_assert_eq(health_data_workout_get(&s_data)->state, HealthWorkoutStateNone);
