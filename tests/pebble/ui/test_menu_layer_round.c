@@ -267,6 +267,33 @@ void test_menu_layer_round__rest_offset_centres_a_list_that_fits(void) {
                     (260 - 2 * ROW_H) / 2);
 }
 
+void test_menu_layer_round__list_fits_up_to_filling_the_frame(void) {
+  // Three rows and a row's space past either end fill the frame exactly: the list fits, and rests
+  // in one place whatever is selected
+  cl_assert(menu_round_list_fits(260, 3 * ROW_H, SPACE, SPACE));
+  for (int16_t row = 0; row < 3; row++) {
+    cl_assert_equal_i(menu_round_rest_offset(260, 3 * ROW_H, row * ROW_H, ROW_H, SPACE, SPACE),
+                      SPACE);
+  }
+  // A pixel more and it scrolls between its ends
+  cl_assert(!menu_round_list_fits(260, 3 * ROW_H + 1, SPACE, SPACE));
+  cl_assert(menu_round_rest_offset(260, 3 * ROW_H + 1, 0, ROW_H, SPACE, SPACE) !=
+            menu_round_rest_offset(260, 3 * ROW_H + 1, 2 * ROW_H, ROW_H + 1, SPACE, SPACE));
+  // A list without the space, stopping at its ends, fits as long as it is no taller than the frame
+  cl_assert(menu_round_list_fits(260, 260, 0, 0));
+  cl_assert(!menu_round_list_fits(260, 261, 0, 0));
+}
+
+void test_menu_layer_round__list_wraps_only_when_longer_than_the_frame(void) {
+  // Four and five rows of a round list fill the frame at most: they bounce
+  cl_assert(!menu_round_list_wraps(260, 4 * ROW_H));
+  cl_assert(!menu_round_list_wraps(260, 5 * ROW_H));
+  // Content exactly as tall as the frame bounces, a pixel more goes round
+  cl_assert(!menu_round_list_wraps(260, 260));
+  cl_assert(menu_round_list_wraps(260, 261));
+  cl_assert(menu_round_list_wraps(260, 6 * ROW_H));
+}
+
 void test_menu_layer_round__rest_offset_measures_from_the_selection(void) {
   // Content measured before the last row grew still ends the list at that row's bottom
   cl_assert_equal_i(menu_round_rest_offset(260, CONTENT_H - 10, 9 * ROW_H, ROW_H, 0, 0),
