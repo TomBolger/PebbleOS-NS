@@ -360,3 +360,12 @@ pebble_unit_test(test_health_hr_chart
   PLATFORMS emery gabbro flint
   DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
 )
+
+pebble_unit_test(test_health_orbit_layout
+  SOURCES
+    pebble/src/applib/graphics/gtypes.c
+    pebble/src/applib/ui/menu_layer_round.c
+    pebble/src/apps/system/health/orbit_layout.c
+    pebble/src/apps/system/timeline/list_layout.c
+  PLATFORMS gabbro
+)
