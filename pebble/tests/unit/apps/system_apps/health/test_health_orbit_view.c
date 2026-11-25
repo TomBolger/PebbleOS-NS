@@ -727,6 +727,11 @@ static void prv_render_workout(void) {
   prv_render(&s_data, HealthOrbitSectionWorkout);
 }
 
+static void prv_rerender(void) {
+  prv_rest(s_view);
+  window_render(&s_view->window, &s_ctx);
+}
+
 PBL_TEST(health_orbit_view, render_workout) {
   // No workout: the minutes active today and the three kinds of workout to start
   prv_render_workout();
@@ -757,6 +762,65 @@ PBL_TEST(health_orbit_view, render_workout_open_paused) {
   pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
+PBL_TEST(health_orbit_view, render_workout_kinds) {
+  // Select with no workout: the kinds to start, Walk selected
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(s_view->week);
+  pbl_test_assert_eq(s_view->list, HealthOrbitListWorkoutKinds);
+  prv_up_down(s_view, true /* down */);
+  prv_rerender();
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_workout_active) {
+  // Select with a run going on: the run, its time over its measures
+  prv_set_run();
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rerender();
+  pbl_test_assert_eq(s_view->list, HealthOrbitListWorkout);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_workout_end) {
+  // Paused, Down asks whether to end it
+  prv_set_run();
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(s_workout.paused);
+  prv_up_down(s_view, true /* down */);
+  prv_rerender();
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusEnd);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_workout_complete) {
+  // An open workout ended: its summary, as it was last
+  workout_service_start_workout(ActivitySessionType_Open);
+  s_workout.metrics = (WorkoutServiceMetrics){
+    .duration_s = 41 * PBL_SEC_PER_MIN + 2,
+    .steps = 2310,
+    .active_kcal = 254
+  };
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rerender();
+  pbl_test_assert(!s_workout.ongoing);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
 PBL_TEST(health_orbit_view, workout_is_after_sleep_and_wraps) {
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionToday);
@@ -772,7 +836,108 @@ PBL_TEST(health_orbit_view, workout_is_after_sleep_and_wraps) {
   pbl_test_assert(s_view->kind_icons[0] && s_view->kind_icons[1] && s_view->kind_icons[2]);
 }
 
-PBL_TEST(health_orbit_view, detected_workout_shows) {
+PBL_TEST(health_orbit_view, workout_starts_after_its_countdown) {
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  // Walk, then Select counts down to it
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.countdown, HEALTH_WORKOUT_COUNTDOWN);
+  pbl_test_assert_eq(s_view->workout.type, ActivitySessionType_Walk);
+  // Its rows are folded away while it counts down, and the buttons wait
+  pbl_test_assert_eq(s_view->row_travel[0], 0);
+  prv_select_click_handler(nullptr, s_view);
+  prv_up_down(s_view, true /* down */);
+  pbl_test_assert_eq(s_view->workout.countdown, HEALTH_WORKOUT_COUNTDOWN);
+  pbl_test_assert_eq(s_workout.starts, 0);
+  // A second at a time
+  for (int i = HEALTH_WORKOUT_COUNTDOWN - 1; i >= 0; i--) {
+    prv_workout_tick(s_view);
+    prv_rest(s_view);
+    pbl_test_assert_eq(s_view->workout.countdown, i);
+    pbl_test_assert_eq(s_workout.starts, (i == 0) ? 1 : 0);
+  }
+  pbl_test_assert(s_workout.ongoing);
+  pbl_test_assert_eq(s_workout.type, ActivitySessionType_Walk);
+  pbl_test_assert_eq(s_view->list, HealthOrbitListWorkout);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
+  pbl_test_assert_eq(s_view->row_travel[0], ROW_AT_REST);
+}
+
+PBL_TEST(health_orbit_view, back_calls_off_the_countdown) {
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_back_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(!s_view->week);
+  prv_workout_tick(s_view);
+  prv_workout_tick(s_view);
+  prv_workout_tick(s_view);
+  pbl_test_assert_eq(s_workout.starts, 0);
+}
+
+PBL_TEST(health_orbit_view, workout_pauses_ends_and_shows_its_summary) {
+  prv_set_run();
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  // Down does nothing while it runs
+  prv_up_down(s_view, true /* down */);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
+  // Select pauses and resumes
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(s_workout.paused);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusPaused);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(!s_workout.paused);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
+  // Paused, Down asks, Up or Back takes it back, Select ends it
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusEnd);
+  prv_back_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(s_view->week);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusPaused);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_workout.stops, 1);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+  pbl_test_assert_eq(s_view->workout.workout.steps, 3912);
+  // Its summary stays as the ticks go on
+  prv_workout_tick(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+  // Select goes back to the card, nothing going on
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(!s_view->week);
+  pbl_test_assert_eq(health_data_workout_get(&s_data)->state, HealthWorkoutStateNone);
+}
+
+PBL_TEST(health_orbit_view, workout_ended_elsewhere_shows_its_summary) {
+  prv_set_run();
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  workout_service_stop_workout();
+  prv_workout_tick(s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+}
+
+PBL_TEST(health_orbit_view, detected_workout_is_taken_over) {
   prv_set_detected_walk();
   prv_render_workout();
   const HealthWorkoutData *workout = health_data_workout_get(&s_data);
@@ -780,17 +945,33 @@ PBL_TEST(health_orbit_view, detected_workout_shows) {
   pbl_test_assert_eq(workout->type, ActivitySessionType_Walk);
   pbl_test_assert_eq(workout->duration_s, 18 * PBL_SEC_PER_MIN);
   pbl_test_assert(workout->auto_detected);
+  // Select turns it into a workout, still known as detected
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_workout.takeovers, 1);
+  pbl_test_assert(s_workout.ongoing);
+  pbl_test_assert_eq(workout->state, HealthWorkoutStateRunning);
+  pbl_test_assert(workout->auto_detected);
+  pbl_test_assert_eq(s_view->list, HealthOrbitListWorkout);
+  pbl_test_assert_eq(s_view->workout.workout.steps, 1874);
 }
 
 PBL_TEST(health_orbit_view, workout_card_follows_the_workout_every_second) {
   prv_render_workout();
   pbl_test_assert_eq(health_data_workout_get(&s_data)->state, HealthWorkoutStateNone);
+  // With none going on, it is not redrawn each second
+  s_view->window.is_render_scheduled = false;
+  prv_workout_tick(s_view);
+  pbl_test_assert(!s_view->window.is_render_scheduled);
   // Started elsewhere: the next tick shows it, then its time as it goes on
   prv_set_run();
   prv_workout_tick(s_view);
   pbl_test_assert_eq(health_data_workout_get(&s_data)->state, HealthWorkoutStateRunning);
+  pbl_test_assert(s_view->window.is_render_scheduled);
+  s_view->window.is_render_scheduled = false;
   s_workout.metrics.duration_s++;
   prv_workout_tick(s_view);
   pbl_test_assert_eq(health_data_workout_get(&s_data)->duration_s, 23 * PBL_SEC_PER_MIN + 46);
   pbl_test_assert(!health_data_workout_get(&s_data)->auto_detected);
+  pbl_test_assert(s_view->window.is_render_scheduled);
 }

@@ -325,3 +325,49 @@ PBL_TEST(health_orbit_layout, week_rows_fit_below_the_banner) {
   }
   pbl_test_assert(last_bottom < PBL_DISPLAY_HEIGHT);
 }
+
+//! Checks the rows of \a list are as tall as \a height, one under the other clear of the banner,
+//! centered, their round ends inside the bezel
+static void prv_check_list_rows(HealthOrbitList list, int16_t height) {
+  const int16_t display_radius = PBL_DISPLAY_WIDTH / 2;
+  int16_t last_bottom = LAYOUT_TOP_BANNER_CENTER_Y_ROUND + HEALTH_ORBIT_RADIUS;
+  for (int i = 0; i < health_orbit_list_num_rows(list); i++) {
+    MenuRoundShape pill;
+    pbl_test_assert(health_orbit_list_row(DISPLAY, list, i, &pill));
+    pbl_test_assert_eq(pill.box.size.h, height);
+    pbl_test_assert(pill.box.origin.y > last_bottom);
+    last_bottom = grect_get_max_y(&pill.box);
+    pbl_test_assert(PBL_ABS(pill.box.origin.x + grect_get_max_x(&pill.box) - PBL_DISPLAY_WIDTH) <=
+                    1);
+    const GPoint end_center =
+        GPoint(grect_get_max_x(&pill.box) - pill.radius, pill.box.origin.y + pill.radius);
+    const int16_t far_y = PBL_MAX(PBL_ABS(pill.box.origin.y + pill.radius - MID_Y),
+                                  PBL_ABS(grect_get_max_y(&pill.box) - pill.radius - MID_Y));
+    const int32_t reach =
+        prv_distance(GPoint(end_center.x, MID_Y + far_y), GPoint(display_radius, MID_Y));
+    pbl_test_assert(reach + pill.radius <= display_radius - MENU_ROUND_PILL_BEZEL_MARGIN + 1);
+  }
+  pbl_test_assert(last_bottom < PBL_DISPLAY_HEIGHT);
+  // None past the last
+  MenuRoundShape none;
+  pbl_test_assert(!health_orbit_list_row(DISPLAY, list, health_orbit_list_num_rows(list), &none));
+  pbl_test_assert_eq(none.box.size.w, 0);
+}
+
+PBL_TEST(health_orbit_layout, workout_rows_fit_below_the_banner) {
+  // The kinds of workout are three tall rows, room for their icons
+  pbl_test_assert_eq(health_orbit_list_num_rows(HealthOrbitListWorkoutKinds), 3);
+  prv_check_list_rows(HealthOrbitListWorkoutKinds, HEALTH_WORKOUT_KIND_ROW_HEIGHT);
+  // The workout's measures are the week's rows below the two its time takes
+  prv_check_list_rows(HealthOrbitListWorkout, HEALTH_WEEK_ROW_HEIGHT);
+  for (int i = 0; i < health_orbit_list_num_rows(HealthOrbitListWorkout); i++) {
+    MenuRoundShape measure;
+    MenuRoundShape week;
+    health_orbit_list_row(DISPLAY, HealthOrbitListWorkout, i, &measure);
+    health_orbit_week_row(DISPLAY, i + HEALTH_WORKOUT_FIRST_ROW, &week);
+    pbl_test_assert_grect_eq(measure.box, week.box);
+  }
+  // The week is as it was
+  prv_check_list_rows(HealthOrbitListWeek, HEALTH_WEEK_ROW_HEIGHT);
+  pbl_test_assert_eq(health_orbit_list_num_rows(HealthOrbitListWeek), 7);
+}
