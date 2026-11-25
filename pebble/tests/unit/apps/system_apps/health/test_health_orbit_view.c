@@ -99,6 +99,7 @@ PBL_TEST_SETUP(health_orbit_view) {
 static HealthOrbitView *s_view;
 
 PBL_TEST_TEARDOWN(health_orbit_view) {
+  time_util_update_timezone(&(TimezoneInfo){.tm_zone = "GMT"}, 0, 0);
   if (s_view) {
     health_orbit_view_destroy(s_view);
     s_view = nullptr;
@@ -298,11 +299,22 @@ PBL_TEST(health_orbit_view, render_steps_week_selected) {
 }
 
 PBL_TEST(health_orbit_view, render_day) {
-  // Select on Monday in the week of steps opens Monday's overview, laid out as the Today card
+  // Select on Monday in the week of steps opens the days on Monday: its overview, laid out as the
+  // Today card, and the orbit of days with Monday's bubble at the notch
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionSteps);
   prv_show_week(s_view);
   s_view->week_selection = 2;
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_days_today) {
+  // Select on the Today card keeps the card and swaps the sections for the days, today's a dot
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
   prv_select_click_handler(nullptr, s_view);
   prv_rest(s_view);
   window_render(&s_view->window, &s_ctx);
@@ -331,39 +343,216 @@ PBL_TEST(health_orbit_view, week_selection_stops_at_the_ends) {
   pbl_test_assert_eq(s_view->selection_travel, 0);
 }
 
+//! Presses a button and lets what it does finish
+static void prv_press(void (*handler)(ClickRecognizerRef, void *), int times) {
+  for (int i = 0; i < times; i++) {
+    handler(nullptr, s_view);
+    prv_rest(s_view);
+  }
+}
+
+static void prv_down(ClickRecognizerRef recognizer, void *context) {
+  HealthOrbitView *view = context;
+  prv_move_day(view, true /* down */);
+}
+
+static void prv_up(ClickRecognizerRef recognizer, void *context) {
+  HealthOrbitView *view = context;
+  prv_move_day(view, false /* down */);
+}
+
+PBL_TEST(health_orbit_view, days_open_from_today_and_back) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
+  prv_press(prv_select_click_handler, 1);
+  pbl_test_assert(s_view->days);
+  pbl_test_assert_eq(s_view->day, 0);
+  pbl_test_assert_eq(s_view->swap, HEALTH_ORBIT_SWAP);
+  // Today is the Today card itself
+  pbl_test_assert(s_view->card.day == nullptr);
+  pbl_test_assert_eq(s_view->card.section, HealthOrbitSectionToday);
+  // Down goes back a day, the orbit of days turning a step
+  prv_press(prv_down, 1);
+  pbl_test_assert_eq(s_view->day, 1);
+  pbl_test_assert_eq(s_view->day_offset, HEALTH_ORBIT_STEP);
+  pbl_test_assert(s_view->card.day == &s_view->day_data[s_view->day_slot]);
+  pbl_test_assert_eq(s_view->card.day->days_ago, 1);
+  pbl_test_assert_eq(s_view->card.day->steps, s_data.step_data[1]);
+  // Select does nothing on a day
+  prv_press(prv_select_click_handler, 1);
+  pbl_test_assert(s_view->days);
+  pbl_test_assert_eq(s_view->day, 1);
+  // Up comes forward a day, and stops at today
+  prv_press(prv_up, 3);
+  pbl_test_assert_eq(s_view->day, 0);
+  pbl_test_assert_eq(s_view->day_offset, 0);
+  // Back swaps the days for the sections again, on the Today card
+  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert(!s_view->days);
+  pbl_test_assert_eq(s_view->section, HealthOrbitSectionToday);
+  pbl_test_assert_eq(s_view->swap, 0);
+  pbl_test_assert_eq(s_view->neighbour_radius, NEIGHBOUR_BUBBLE_RADIUS);
+  pbl_test_assert(s_view->card.day == nullptr);
+}
+
+PBL_TEST(health_orbit_view, days_swap_turns_as_the_buttons_say) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
+  // In, clockwise, the days coming up from below with Today's colors
+  prv_select_click_handler(nullptr, s_view);
+  pbl_test_assert(s_view->orbit_motion == &s_view->swap);
+  pbl_test_assert(s_view->orbit_down);
+  pbl_test_assert_eq(s_view->orbit_target, HEALTH_ORBIT_SWAP);
+  // The card stays today's, so nothing slides
+  pbl_test_assert(!s_view->leaving_shown);
+  prv_rest(s_view);
+  // Down and Up turn the days as the sections turn
+  prv_move_day(s_view, true /* down */);
+  pbl_test_assert(s_view->orbit_motion == &s_view->day_offset);
+  pbl_test_assert(s_view->orbit_down);
+  pbl_test_assert(s_view->leaving_shown);
+  pbl_test_assert(s_view->leaving.day == nullptr);
+  prv_rest(s_view);
+  prv_move_day(s_view, true /* down */);
+  // The leaving card keeps its day as the next one is read
+  pbl_test_assert(s_view->leaving.day != s_view->card.day);
+  pbl_test_assert_eq(s_view->leaving.day->days_ago, 1);
+  pbl_test_assert_eq(s_view->card.day->days_ago, 2);
+  prv_rest(s_view);
+  // Back out, counterclockwise, the Today card sliding in from above as for Up
+  prv_back_click_handler(nullptr, s_view);
+  pbl_test_assert(s_view->orbit_motion == &s_view->swap);
+  pbl_test_assert(!s_view->orbit_down);
+  pbl_test_assert_eq(s_view->orbit_target, 0);
+  pbl_test_assert(s_view->leaving_shown);
+  pbl_test_assert(s_view->card.offset_y < 0);
+}
+
+PBL_TEST(health_orbit_view, days_keep_their_dates_after_the_clock_goes_forward) {
+  // The clock went forward at 2:00 yesterday, Tuesday. Half an hour into Wednesday, now less a
+  // whole day is still Monday, but yesterday is Tuesday
+  const time_t wednesday = NOW_UTC - HOURS(15, 45);
+  const TimezoneInfo tz_info = {
+    .tm_zone = "GMT",
+    .dst_start = wednesday - PBL_SEC_PER_DAY + HOURS(2, 0),
+    .dst_end = INT32_MAX,
+  };
+  time_util_update_timezone(&tz_info, 0, 0);
+  pbl_realtime_set(wednesday + HOURS(0, 30) - PBL_SEC_PER_HOUR);
+  const int weekdays[] = {PBL_WEDNESDAY, PBL_TUESDAY, PBL_MONDAY};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(weekdays); i++) {
+    struct pbl_tm local_tm;
+    health_orbit_day_time(i, &local_tm);
+    pbl_test_assert_eq(local_tm.tm_wday, weekdays[i]);
+  }
+}
+
+PBL_TEST(health_orbit_view, days_stop_at_the_oldest_day_kept) {
+  s_data = prv_sample_data();
+  s_data.step_data[HEALTH_DATA_NUM_DAYS - 1] = 4321;
+  s_data.sleep_data[HEALTH_DATA_NUM_DAYS - 1] = HOURS(6, 30);
+  prv_render(&s_data, HealthOrbitSectionToday);
+  prv_press(prv_select_click_handler, 1);
+  prv_press(prv_down, HEALTH_DATA_NUM_DAYS + 5);
+  pbl_test_assert_eq(s_view->day, HEALTH_DATA_NUM_DAYS - 1);
+  pbl_test_assert_eq(HEALTH_DATA_NUM_DAYS, ACTIVITY_HISTORY_DAYS);
+  // The oldest day has all its overview
+  const HealthDayData *day = s_view->card.day;
+  pbl_test_assert_eq(day->days_ago, HEALTH_DATA_NUM_DAYS - 1);
+  pbl_test_assert_eq(day->steps, 4321);
+  pbl_test_assert_eq(day->sleep, HOURS(6, 30));
+  pbl_test_assert_eq(day->distance_meters, prv_distance_on(HEALTH_DATA_NUM_DAYS - 1));
+  pbl_test_assert_eq(day->active_seconds, prv_active_seconds_on(HEALTH_DATA_NUM_DAYS - 1));
+  pbl_test_assert_eq(day->typical_steps, 9120);
+  // Down there turns nothing
+  prv_move_day(s_view, true /* down */);
+  pbl_test_assert(s_view->animation == nullptr);
+  // Up on today neither
+  prv_press(prv_up, HEALTH_DATA_NUM_DAYS + 5);
+  pbl_test_assert_eq(s_view->day, 0);
+  prv_move_day(s_view, false /* down */);
+  pbl_test_assert(s_view->animation == nullptr);
+}
+
 PBL_TEST(health_orbit_view, day_opens_from_the_week_and_back) {
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionSteps);
-  prv_select_click_handler(nullptr, s_view);
-  prv_rest(s_view);
+  prv_press(prv_select_click_handler, 1);
   s_view->week_selection = 4;
-  // Select opens the day selected
-  prv_select_click_handler(nullptr, s_view);
-  prv_rest(s_view);
+  // Select opens the days on the day selected, with Today's colors
+  prv_press(prv_select_click_handler, 1);
   pbl_test_assert(!s_view->week);
-  pbl_test_assert(s_view->day);
-  pbl_test_assert(s_view->card.day == &s_view->day_data);
-  pbl_test_assert_eq(s_view->day_data.days_ago, 4);
-  pbl_test_assert_eq(s_view->day_data.steps, s_data.step_data[4]);
-  pbl_test_assert_eq(s_view->day_data.distance_meters, prv_distance_on(4));
-  pbl_test_assert_eq(s_view->day_data.active_seconds, prv_active_seconds_on(4));
-  pbl_test_assert_eq(s_view->day_data.typical_steps, 9120);
-  // Up and Down and Select do nothing on a day
-  prv_select_click_handler(nullptr, s_view);
-  pbl_test_assert(s_view->day);
-  // Back goes back to the week with the day selected
-  prv_back_click_handler(nullptr, s_view);
-  prv_rest(s_view);
+  pbl_test_assert(s_view->days);
+  pbl_test_assert_eq(s_view->day, 4);
+  pbl_test_assert_eq(s_view->swap, HEALTH_ORBIT_SWAP);
+  pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionToday);
+  pbl_test_assert(s_view->card.day == &s_view->day_data[s_view->day_slot]);
+  pbl_test_assert_eq(s_view->card.day->days_ago, 4);
+  pbl_test_assert_eq(s_view->card.day->steps, s_data.step_data[4]);
+  pbl_test_assert_eq(s_view->card.day->distance_meters, prv_distance_on(4));
+  pbl_test_assert_eq(s_view->card.day->active_seconds, prv_active_seconds_on(4));
+  pbl_test_assert_eq(s_view->card.day->typical_steps, 9120);
+  // The same days as from the Today card
+  prv_press(prv_down, 1);
+  pbl_test_assert_eq(s_view->day, 5);
+  // Back goes back to the week with the day shown selected
+  prv_press(prv_back_click_handler, 1);
   pbl_test_assert(s_view->week);
-  pbl_test_assert(!s_view->day);
-  pbl_test_assert_eq(s_view->week_selection, 4);
+  pbl_test_assert(!s_view->days);
+  pbl_test_assert_eq(s_view->swap, 0);
+  pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionSteps);
+  pbl_test_assert_eq(s_view->week_selection, 5);
+  pbl_test_assert_eq(s_view->neighbour_radius, 0);
   // And Back again to the section's card, the week starting on today the next time
-  prv_back_click_handler(nullptr, s_view);
-  prv_rest(s_view);
+  prv_press(prv_back_click_handler, 1);
   pbl_test_assert(!s_view->week);
   pbl_test_assert(s_view->card.day == nullptr);
+  pbl_test_assert_eq(s_view->card.section, HealthOrbitSectionSteps);
   prv_select_click_handler(nullptr, s_view);
   pbl_test_assert_eq(s_view->week_selection, 0);
+}
+
+PBL_TEST(health_orbit_view, back_from_a_day_before_the_week_selects_its_oldest_day) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_press(prv_select_click_handler, 1);
+  s_view->week_selection = HEALTH_ORBIT_WEEK_NUM_ROWS - 1;
+  prv_press(prv_select_click_handler, 1);
+  prv_press(prv_down, 3);
+  pbl_test_assert_eq(s_view->day, HEALTH_ORBIT_WEEK_NUM_ROWS + 2);
+  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert(s_view->week);
+  pbl_test_assert_eq(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
+  // Today's row for today
+  prv_press(prv_select_click_handler, 1);
+  prv_press(prv_up, HEALTH_DATA_NUM_DAYS);
+  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert_eq(s_view->week_selection, 0);
+}
+
+PBL_TEST(health_orbit_view, sleep_week_opens_the_day_the_night_ended) {
+  // Row 2 of the Sleep week is the night that started on the evening three days ago, Sunday, and
+  // ended on Monday morning: it opens Monday, its sleep that night's
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSleep);
+  prv_press(prv_select_click_handler, 1);
+  s_view->week_selection = 2;
+  struct pbl_tm evening;
+  health_orbit_day_time(2 + 1, &evening);
+  pbl_test_assert_eq(evening.tm_wday, PBL_SUNDAY);
+  prv_press(prv_select_click_handler, 1);
+  pbl_test_assert(s_view->days);
+  pbl_test_assert_eq(s_view->day, 2);
+  struct pbl_tm morning;
+  health_orbit_day_time(s_view->day, &morning);
+  pbl_test_assert_eq(morning.tm_wday, PBL_MONDAY);
+  pbl_test_assert_eq(s_view->card.day->sleep, s_data.sleep_data[2]);
+  pbl_test_assert_eq(s_view->card.day->deep_sleep, s_data.deep_sleep_data[2]);
+  // And back on the same row, in the Sleep week's colors
+  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert(s_view->week);
+  pbl_test_assert_eq(s_view->week_selection, 2);
+  pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionSleep);
 }
 
 PBL_TEST(health_orbit_view, day_reads_all_the_history_kept) {
@@ -401,14 +590,6 @@ PBL_TEST(health_orbit_view, wrap_keeps_turning_the_same_way) {
   pbl_test_assert_eq(s_view->orbit_target - HEALTH_ORBIT_LENGTH, 0);
   prv_rest(s_view);
   pbl_test_assert_eq(s_view->orbit_offset, 0);
-}
-
-PBL_TEST(health_orbit_view, select_on_today_keeps_the_card) {
-  s_data = prv_sample_data();
-  prv_render(&s_data, HealthOrbitSectionToday);
-  prv_select_click_handler(nullptr, s_view);
-  pbl_test_assert(!s_view->week);
-  prv_render(&s_data, HealthOrbitSectionSteps);
 }
 
 PBL_TEST(health_orbit_view, launch_on_sleep) {
