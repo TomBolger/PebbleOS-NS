@@ -39,6 +39,10 @@ PBL_TEST_SETUP(notifications_clear) {
 PBL_TEST_TEARDOWN(notifications_clear) {
 }
 
+PBL_TEST(notifications_clear, row_label) {
+  pbl_test_assert_str_eq(notifications_clear_row_label(), "Dismiss All");
+}
+
 // The phone resends what it still has, so clearing asks to dismiss each notification there too,
 // and does
 PBL_TEST(notifications_clear, question) {
