@@ -28,6 +28,13 @@ pebble_unit_test(test_menu_layer_round
     pebble/src/applib/ui/menu_layer_round.c
 )
 
+pebble_unit_test(test_list_wrap
+  SOURCES
+    pebble/src/applib/ui/animation_interpolate.c
+    pebble/src/applib/ui/list_wrap.c
+    pebble/tests/unit/support/stubs/stubs_animation.c
+)
+
 pebble_unit_test(test_pill_action_menu
   MODULES gtypes menu_layer
   SOURCES
