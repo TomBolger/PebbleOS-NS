@@ -506,6 +506,14 @@ static void prv_show_peek_for_notification(NotificationWindowData *data, Uuid *i
 // SwapLayer Callbacks
 ///////////////////////
 
+#if PBL_ROUND
+//! The round menu lives in this window: while it waits on a reply or a result, the window stays.
+static bool prv_round_actions_are_waiting(NotificationWindowData *data) {
+  return data->action_menu && action_menu_is_hosted(data->action_menu) &&
+         action_menu_is_frozen(data->action_menu);
+}
+#endif
+
 static void prv_remove_notification(NotificationWindowData *data, Uuid *notif_id,
                                     const bool should_close_am) {
   // We have to check if the current presented notification is the one being
@@ -523,7 +531,17 @@ static void prv_remove_notification(NotificationWindowData *data, Uuid *notif_id
   notifications_presented_list_remove(notif_id);
 
   if ((notifications_presented_list_current_idx() < 0) && s_in_use) {
-    prv_pop_notification_window(data);
+#if PBL_ROUND
+    if (prv_round_actions_are_waiting(data)) {
+      // Popped once the menu has closed
+      data->notifications_modified = true;
+      return;
+    }
+#endif
+    if (!data->poof_animation) {
+      // Else popped once the poof has played
+      prv_pop_notification_window(data);
+    }
     return;
   }
 
@@ -1085,13 +1103,17 @@ static void prv_poof_update(Animation *animation, const AnimationProgress progre
   layer_mark_dirty(&data->poof_layer);
 }
 
-static void prv_poof_stopped(Animation *animation, bool finished, void *context) {
+PBL_T_STATIC void prv_poof_stopped(Animation *animation, bool finished, void *context) {
   NotificationWindowData *data = context;
   if (animation != data->poof_animation) {
     return;
   }
   data->poof_animation = nullptr;
   prv_poof_cleanup(data);
+  // The last notification was dismissed: the window goes once the poof has played
+  if (s_in_use && (notifications_presented_list_current_idx() < 0)) {
+    prv_pop_notification_window(data);
+  }
 }
 
 //! Plays the dismissed animation over the whole window instead of a result dialog. The card
@@ -1131,20 +1153,35 @@ static bool prv_play_dismissed(ActionMenu *action_menu, void *context) {
                            .stopped = prv_poof_stopped,
                          },
                          data);
-  animation_schedule(animation);
+  if (!animation_schedule(animation)) {
+    data->poof_animation = nullptr;
+    animation_destroy(animation);
+    prv_poof_cleanup(data);
+    return false;
+  }
   return true;
 }
 
 #if PBL_ROUND
 static bool s_round_actions_unloading;
 
-//! The round menu is gone: the card takes the buttons and touch back, and catches up on what
+//! The round menu is gone, and the card has the buttons and touch back: it catches up on what
 //! changed while it was covered, as it would on reappearing from under a menu window.
 static void prv_round_actions_did_close(NotificationWindowData *data) {
   if (!s_in_use || s_round_actions_unloading) {
     return;
   }
-  swap_layer_set_click_config_onto_window(&data->swap_layer, &data->window);
+  if (notifications_presented_list_current_idx() < 0) {
+    if (data->poof_animation) {
+      // Popped once the poof has played
+      return;
+    }
+    // Everything went while it waited: pop once the menu has finished closing
+    data->pop_timer_is_final = true;
+    data->pop_timer_id =
+        evented_timer_register_or_reschedule(data->pop_timer_id, 0, prv_pop_timer_callback, data);
+    return;
+  }
   if (data->notifications_modified) {
     data->notifications_modified = false;
     prv_reload_swap_layer(data);
@@ -1153,8 +1190,8 @@ static void prv_round_actions_did_close(NotificationWindowData *data) {
 }
 #endif
 
-static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
-                                      void *context) {
+PBL_T_STATIC void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
+                                            void *context) {
   NotificationWindowData *data = &s_notification_window_data;
   data->action_menu = nullptr;
   // Using the menu is reading this notification: a newer one waiting to be focused keeps waiting
@@ -1169,12 +1206,11 @@ static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuI
 
 #if PBL_ROUND
 //! Where the current card's banner is on screen, for the menu to swing it from.
-static NotificationRoundActionsBanner prv_round_actions_banner(NotificationWindowData *data,
-                                                               LayoutLayer *layout, GColor color) {
+static PillActionMenuBanner prv_round_actions_banner(NotificationWindowData *data,
+                                                     LayoutLayer *layout) {
   const int16_t layout_top =
       swap_layer_get_layer(&data->swap_layer)->frame.origin.y + layout->layer.frame.origin.y;
-  return (NotificationRoundActionsBanner){
-    .color = color,
+  return (PillActionMenuBanner){
     .icon = ((NotificationLayout *)layout)->icon_res_info,
     .bottom = layout_top + LAYOUT_TOP_BANNER_ORIGIN_Y + BANNER_CIRCLE_RADIUS,
     .icon_center_y = layout_top + CARD_ICON_UPPER_PADDING + NOTIFICATION_TINY_RESOURCE_HEIGHT / 2,
@@ -1185,13 +1221,14 @@ static NotificationRoundActionsBanner prv_round_actions_banner(NotificationWindo
 //! Opens the actions over the card instead of in a menu window.
 static bool prv_open_round_actions(NotificationWindowData *data, ActionMenuConfig *config,
                                    LayoutLayer *layout) {
-  const NotificationRoundActionsBanner banner =
-      prv_round_actions_banner(data, layout, config->colors.background);
+  const PillActionMenuBanner banner = prv_round_actions_banner(data, layout);
   data->action_menu = notification_round_actions_open_timeline_menu(
       &data->window, config, window_manager_get_window_stack(NOTIFICATION_PRIORITY), &banner);
   if (!data->action_menu) {
     return false;
   }
+  // Covered as by a menu window, the card doesn't time out under it
+  prv_cleanup_timer(&data->pop_timer_id);
   swap_layer_stop_hold(&data->swap_layer);
 #ifdef CONFIG_TOUCH
   swap_layer_touch_release(&data->swap_layer);
@@ -1339,9 +1376,11 @@ static void prv_window_unload(Window *window) {
 
 #if PBL_ROUND
   // The round menu lives in this window
-  s_round_actions_unloading = true;
-  notification_round_actions_close(false /* animated */);
-  s_round_actions_unloading = false;
+  if (data->action_menu && action_menu_is_hosted(data->action_menu)) {
+    s_round_actions_unloading = true;
+    action_menu_close(data->action_menu, false /* animated */);
+    s_round_actions_unloading = false;
+  }
 #endif
   prv_poof_cleanup(data);
   prv_cleanup_timer(&data->deferred_focus_timer);
@@ -2049,7 +2088,9 @@ void app_notification_window_add_new_notification_by_id(Uuid *id) {
     return;
   }
 
-  bool should_focus = (app_window_stack_get_top_window() == &data->window);
+  // Not while an action menu is up, a menu window or the round menu over the card
+  const bool should_focus =
+      (app_window_stack_get_top_window() == &data->window) && !prv_action_menu_is_open(data);
   notification_window_add_notification_by_id(id);
   if (should_focus) {
     const bool animated = true;
