@@ -19,47 +19,10 @@ typedef struct {
   BasicHealthStats daily;
 } WeeklyStats;
 
+typedef struct HealthData HealthData;
+
 //! Days the health data has the history of, today and the days before it: all the watch keeps
 #define HEALTH_DATA_NUM_DAYS ACTIVITY_HISTORY_DAYS
-
-//! Health data model
-typedef struct HealthData {
-  //!< Current step / activity info
-  int32_t step_data[HEALTH_DATA_NUM_DAYS]; //!< Step history for today and the days before it
-  int32_t current_distance_meters;
-  int32_t current_calories;
-  int32_t current_active_seconds;
-
-  //!< Typical step info
-  ActivityMetricAverages step_averages;   //!< The step averages for the current day
-  int32_t current_step_average;           //!< The current step average so far
-  int32_t step_average_last_updated_time; //!< The time at which current_step_average was updated
-
-  int32_t monthly_step_average;
-
-  int32_t sleep_data[HEALTH_DATA_NUM_DAYS];      //!< Sleep history of the nights ending each day
-  int32_t typical_sleep;                         //! Typical sleep for the current week day
-  int32_t deep_sleep;                            //!< Amount of deep sleep last night
-  int32_t deep_sleep_data[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep history of those nights
-
-  int32_t sleep_start;         //!< When the user went to sleep (seconds after midnight)
-  int32_t sleep_end;           //!< When the user woke up (seconds after midnight)
-  int32_t typical_sleep_start; //!< When the user typically goes to sleep
-  int32_t typical_sleep_end;   //!< When the user typically wakes up
-
-  int32_t monthly_sleep_average;
-
-  uint32_t num_activity_sessions; //!< Number of activity sessions returned by the API
-  ActivitySession activity_sessions[ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT]; //!< Activity sessions
-
-  int32_t current_hr_bpm; //!< Current BPM
-  int32_t resting_hr_bpm; //!< Resting BPM
-  time_t hr_last_updated; //!< Time at which HR data was last updated
-
-  int32_t hr_zone1_minutes;
-  int32_t hr_zone2_minutes;
-  int32_t hr_zone3_minutes;
-} HealthData;
 
 //! What the overview of a day shows
 typedef struct HealthDayData {
@@ -77,6 +40,32 @@ typedef struct HealthDayData {
   //! Typical sleep of a night ending on the day's weekday
   int32_t typical_sleep;
 } HealthDayData;
+
+//! What the workout going on is at
+typedef enum HealthWorkoutState {
+  //! No workout, nor a walk or run the watch has detected
+  HealthWorkoutStateNone,
+  //! A walk, run or open workout the watch detected and is still going on, not yet a workout
+  HealthWorkoutStateDetected,
+  HealthWorkoutStateRunning,
+  HealthWorkoutStatePaused,
+} HealthWorkoutState;
+
+//! The workout going on, or the session the watch detected
+typedef struct HealthWorkoutData {
+  HealthWorkoutState state;
+  ActivitySessionType type;
+  //! Whether the watch detected it, as far as the health data has seen it go from a detected
+  //! session to a workout
+  bool auto_detected;
+  //! Time it has gone on, without its pauses
+  int32_t duration_s;
+  int32_t distance_m;
+  int32_t steps;
+  int32_t active_kcal;
+  //! The detected session, to turn into a workout
+  ActivitySession session;
+} HealthWorkoutData;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // API Functions
@@ -189,6 +178,16 @@ int32_t health_data_current_deep_sleep_get(HealthData *health_data);
 //! @param[out] day_out What the overview of the day shows
 void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *day_out);
 
+//! Read the workout going on from the workout service, or else the walk, run or open workout the
+//! watch has detected and is still going on
+//! @param health_data A pointer to the health data to use
+void health_data_update_workout(HealthData *health_data);
+
+//! Get the workout going on as last read
+//! @param health_data A pointer to the health data to use
+//! @return The workout, its state none if there is none
+const HealthWorkoutData *health_data_workout_get(HealthData *health_data);
+
 //! Get the historical deep sleep data
 //! @param health_data A pointer to the health data to use
 //! @return A pointer to the deep sleep of each night, as health_data_sleep_get() has its sleep
@@ -239,3 +238,44 @@ int32_t health_data_hr_get_zone3_minutes(HealthData *health_data);
 //! @param minute_bpm Filled with PBL_MIN_PER_DAY entries, 0 where there is no reading
 //! @return Number of minutes of today so far, including the current one
 uint16_t health_data_hr_get_today_bpm(uint8_t *minute_bpm);
+
+//! Health data model, defined once the types it holds are
+struct HealthData {
+  //!< Current step / activity info
+  int32_t step_data[HEALTH_DATA_NUM_DAYS]; //!< Step history for today and the days before it
+  int32_t current_distance_meters;
+  int32_t current_calories;
+  int32_t current_active_seconds;
+
+  //!< Typical step info
+  ActivityMetricAverages step_averages;   //!< The step averages for the current day
+  int32_t current_step_average;           //!< The current step average so far
+  int32_t step_average_last_updated_time; //!< The time at which current_step_average was updated
+
+  int32_t monthly_step_average;
+
+  int32_t sleep_data[HEALTH_DATA_NUM_DAYS];      //!< Sleep history of the nights ending each day
+  int32_t typical_sleep;                         //! Typical sleep for the current week day
+  int32_t deep_sleep;                            //!< Amount of deep sleep last night
+  int32_t deep_sleep_data[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep history of those nights
+
+  int32_t sleep_start;         //!< When the user went to sleep (seconds after midnight)
+  int32_t sleep_end;           //!< When the user woke up (seconds after midnight)
+  int32_t typical_sleep_start; //!< When the user typically goes to sleep
+  int32_t typical_sleep_end;   //!< When the user typically wakes up
+
+  int32_t monthly_sleep_average;
+
+  uint32_t num_activity_sessions; //!< Number of activity sessions returned by the API
+  ActivitySession activity_sessions[ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT]; //!< Activity sessions
+
+  int32_t current_hr_bpm; //!< Current BPM
+  int32_t resting_hr_bpm; //!< Resting BPM
+  time_t hr_last_updated; //!< Time at which HR data was last updated
+
+  HealthWorkoutData workout; //!< The workout going on
+
+  int32_t hr_zone1_minutes;
+  int32_t hr_zone2_minutes;
+  int32_t hr_zone3_minutes;
+};

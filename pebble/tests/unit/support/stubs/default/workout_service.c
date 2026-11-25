@@ -6,6 +6,7 @@
 #include <pebble/core/events.h>
 #include <pebble/services/activity/activity.h>
 #include <pebble/services/activity/hr_util.h>
+#include <pebble/services/activity/workout_service.h>
 
 PBL_WEAK void workout_service_init(void) {
 }
@@ -55,5 +56,9 @@ PBL_WEAK bool workout_service_get_current_workout_info(int32_t *steps_out, int32
                                                        int32_t *distance_m_out,
                                                        int32_t *current_bpm_out,
                                                        HRZone *current_hr_zone_out) {
+  return false;
+}
+
+PBL_WEAK bool workout_service_get_current_workout_metrics(WorkoutServiceMetrics *metrics_out) {
   return false;
 }
