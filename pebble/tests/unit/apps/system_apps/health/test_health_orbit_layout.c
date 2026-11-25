@@ -101,11 +101,11 @@ PBL_TEST(health_orbit_layout, bubbles_orbit_the_sidebar) {
   pbl_test_assert_eq(
       selected.x - HEALTH_ORBIT_SELECTED_RADIUS - health_orbit_notch_tip(DISPLAY, 0).x,
       HEALTH_ORBIT_NOTCH_GAP);
-  // Neighbours a step above and below, on the same circle, further right as the circle curves
+  // Neighbours a step along above and below, on the same circle, further right as it curves
   const GPoint above = health_orbit_bubble_center(DISPLAY, -HEALTH_ORBIT_STEP, 0);
   const GPoint below = health_orbit_bubble_center(DISPLAY, HEALTH_ORBIT_STEP, 0);
-  pbl_test_assert_eq(above.y, MID_Y - HEALTH_ORBIT_STEP);
-  pbl_test_assert_eq(below.y, MID_Y + HEALTH_ORBIT_STEP);
+  pbl_test_assert_eq(above.y, MID_Y - 42);
+  pbl_test_assert_eq(below.y - MID_Y, MID_Y - above.y);
   pbl_test_assert_eq(above.x, below.x);
   pbl_test_assert(below.x > selected.x);
   for (int16_t offset = -2 * HEALTH_ORBIT_STEP; offset <= 2 * HEALTH_ORBIT_STEP; offset += 7) {
@@ -120,6 +120,30 @@ PBL_TEST(health_orbit_layout, bubbles_orbit_the_sidebar) {
   const GPoint top = health_orbit_bubble_center(DISPLAY, 0, -QUARTER);
   pbl_test_assert_eq(top.x, PBL_DISPLAY_WIDTH / 2);
   pbl_test_assert_eq(top.y, PBL_DISPLAY_WIDTH - 1 - selected.x);
+}
+
+PBL_TEST(health_orbit_layout, orbit_goes_all_the_way_round) {
+  // A full turn round the sidebar's center is the orbit's length
+  pbl_test_assert(
+      PBL_ABS(prv_distance(health_orbit_bubble_center(DISPLAY, 0, 0),
+                           health_orbit_bubble_center(DISPLAY, HEALTH_ORBIT_LENGTH / 2, 0)) -
+              2 * HEALTH_ORBIT_BUBBLE_DISTANCE) <= 1);
+  for (int16_t offset = -HEALTH_ORBIT_STEP; offset <= HEALTH_ORBIT_STEP; offset += 5) {
+    pbl_test_assert_gpoint_eq(health_orbit_bubble_center(DISPLAY, offset + HEALTH_ORBIT_LENGTH, 0),
+                              health_orbit_bubble_center(DISPLAY, offset, 0));
+    pbl_test_assert_gpoint_eq(health_orbit_bubble_center(DISPLAY, offset - HEALTH_ORBIT_LENGTH, 0),
+                              health_orbit_bubble_center(DISPLAY, offset, 0));
+  }
+  // Half way round, behind the sidebar, off the display
+  pbl_test_assert(health_orbit_bubble_center(DISPLAY, HEALTH_ORBIT_LENGTH / 2, 0).x >=
+                  PBL_DISPLAY_WIDTH);
+  // Offsets the shorter way round
+  pbl_test_assert_eq(health_orbit_wrap_offset(HEALTH_ORBIT_STEP), HEALTH_ORBIT_STEP);
+  pbl_test_assert_eq(health_orbit_wrap_offset(-HEALTH_ORBIT_STEP), -HEALTH_ORBIT_STEP);
+  pbl_test_assert_eq(health_orbit_wrap_offset(HEALTH_ORBIT_LENGTH - HEALTH_ORBIT_STEP),
+                     -HEALTH_ORBIT_STEP);
+  pbl_test_assert_eq(health_orbit_wrap_offset(2 * HEALTH_ORBIT_STEP - HEALTH_ORBIT_LENGTH),
+                     2 * HEALTH_ORBIT_STEP);
 }
 
 PBL_TEST(health_orbit_layout, banner_bubble_is_centered_in_the_banner) {
