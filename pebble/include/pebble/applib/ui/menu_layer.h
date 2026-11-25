@@ -421,6 +421,11 @@ typedef struct MenuLayer {
   AppTimer *scrollbar_hide_timer;
 
   //! @internal
+  //! Round only: the wrap around in progress, on the heap while it runs, see list_wrap.h. Carved
+  //! from the 3.x padding in applib_malloc.json.
+  struct MenuLayerWrap *wrap;
+
+  //! @internal
   //! If true, there will be padding after the bottom item in the menu
   //! Defaults to 'true'
   bool pad_bottom : 1;

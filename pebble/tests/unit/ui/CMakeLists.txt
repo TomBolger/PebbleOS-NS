@@ -35,6 +35,15 @@ pebble_unit_test(test_list_wrap
     pebble/tests/unit/support/stubs/stubs_animation.c
 )
 
+pebble_unit_test(test_menu_layer_wrap
+  MODULES gtypes menu_layer
+  SOURCES
+    pebble/src/applib/ui/animation_interpolate.c
+    pebble/src/applib/ui/layer.c
+    pebble/tests/unit/support/stubs/stubs_animation.c
+  PLATFORMS gabbro
+)
+
 pebble_unit_test(test_pill_action_menu
   MODULES gtypes menu_layer
   SOURCES
@@ -232,6 +241,7 @@ pebble_unit_test(test_menu_layer
   SOURCES
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/scroll_layer.c
+    pebble/src/applib/ui/list_wrap.c
     pebble/src/applib/ui/menu_layer.c
     pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c
@@ -258,6 +268,7 @@ pebble_unit_test(test_action_menu_layer
     pebble/src/applib/ui/action_menu_theme.c
     pebble/src/applib/ui/layer.c
     pebble/src/applib/ui/scroll_layer.c
+    pebble/src/applib/ui/list_wrap.c
     pebble/src/applib/ui/menu_layer.c
     pebble/src/applib/ui/menu_layer_round.c
     pebble/src/applib/ui/menu_text_scroll.c

@@ -139,7 +139,7 @@
     }, {
         "name": "MenuLayer",
         "size_2x": 404,
-        "size_3x_padding": 32,
+        "size_3x_padding": 28,
         "size_3x": 476,
         "dependencies": ["ScrollLayer", "InverterLayer"],
         "_comment": "FIXME: MenuLayer has internal padding that needs removing. size_2x/size_3x include +16 for the MenuLayer's own grown TouchNavWidgetNode and the embedded ScrollLayer's grown TouchNavWidgetNode."
