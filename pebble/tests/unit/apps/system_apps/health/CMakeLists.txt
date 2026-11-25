@@ -386,6 +386,7 @@ pebble_unit_test(test_health_orbit_view
     pebble/src/apps/system/health/orbit_card.c
     pebble/src/apps/system/health/orbit_draw.c
     pebble/src/apps/system/health/orbit_layout.c
+    pebble/src/apps/system/health/orbit_week.c
     pebble/src/apps/system/timeline/list_layout.c
     pebble/src/services/activity/health_util.c
     pebble/src/shell/system_theme_style.c

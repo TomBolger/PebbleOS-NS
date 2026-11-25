@@ -198,6 +198,51 @@ PBL_TEST(health_orbit_view, render_sleep_nap) {
   pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
+PBL_TEST(health_orbit_view, render_steps_week) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view, true);
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_sleep_week) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSleep);
+  prv_show_week(s_view, true);
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_steps_week_no_data) {
+  s_data = (HealthData){};
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view, true);
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_sleep_week_long) {
+  // The longest values fit their rows, and the line above them the bezel
+  s_data = prv_sample_data();
+  for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
+    s_data.sleep_data[i] = HOURS(11, 58) - i * HOURS(0, 1);
+  }
+  s_data.typical_sleep = HOURS(10, 59);
+  prv_render(&s_data, HealthOrbitSectionSleep);
+  prv_show_week(s_view, true);
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, select_on_today_keeps_the_card) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
+  prv_select_click_handler(nullptr, s_view);
+  pbl_test_assert(!s_view->week);
+  prv_render(&s_data, HealthOrbitSectionSteps);
+}
+
 PBL_TEST(health_orbit_view, launch_on_sleep) {
   s_launch_args = HealthCardType_Sleep;
   HealthOrbitView *view = health_orbit_view_create(&(HealthData){});
