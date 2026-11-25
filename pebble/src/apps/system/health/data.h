@@ -19,10 +19,13 @@ typedef struct {
   BasicHealthStats daily;
 } WeeklyStats;
 
+//! Days the health data has the history of, today and the days before it: all the watch keeps
+#define HEALTH_DATA_NUM_DAYS ACTIVITY_HISTORY_DAYS
+
 //! Health data model
 typedef struct HealthData {
   //!< Current step / activity info
-  int32_t step_data[PBL_DAY_PER_WEEK]; //!< Step history for today and the previous 6 days
+  int32_t step_data[HEALTH_DATA_NUM_DAYS]; //!< Step history for today and the days before it
   int32_t current_distance_meters;
   int32_t current_calories;
   int32_t current_active_seconds;
@@ -34,10 +37,10 @@ typedef struct HealthData {
 
   int32_t monthly_step_average;
 
-  int32_t sleep_data[PBL_DAY_PER_WEEK];      //!< Sleep history for the past week
-  int32_t typical_sleep;                     //! Typical sleep for the current week day
-  int32_t deep_sleep;                        //!< Amount of deep sleep last night
-  int32_t deep_sleep_data[PBL_DAY_PER_WEEK]; //!< Deep sleep history for the past week
+  int32_t sleep_data[HEALTH_DATA_NUM_DAYS];      //!< Sleep history of the nights ending each day
+  int32_t typical_sleep;                         //! Typical sleep for the current week day
+  int32_t deep_sleep;                            //!< Amount of deep sleep last night
+  int32_t deep_sleep_data[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep history of those nights
 
   int32_t sleep_start;         //!< When the user went to sleep (seconds after midnight)
   int32_t sleep_end;           //!< When the user woke up (seconds after midnight)
@@ -179,8 +182,8 @@ int32_t health_data_sleep_get_cur_wday_average(HealthData *health_data);
 //! @return the current deep sleep length
 int32_t health_data_current_deep_sleep_get(HealthData *health_data);
 
-//! Get what the overview of a day shows, from today to PBL_DAY_PER_WEEK - 1 days before it. Today's
-//! is what the health data has; a day before it reads its history and typical values.
+//! Get what the overview of a day shows, from today to HEALTH_DATA_NUM_DAYS - 1 days before it.
+//! Today's is what the health data has; a day before it reads its history and typical values.
 //! @param health_data A pointer to the health data to use
 //! @param days_ago How many days before today the day is
 //! @param[out] day_out What the overview of the day shows
