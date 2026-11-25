@@ -172,6 +172,7 @@ static const char *s_syncable_notif_prefs[] = {
   "notifStatusBarStyle",
   "speakerMuted",
   "speakerVolume",
+  "notifSyncRequest",
   "dndMotionBacklight",
   "dndTouchBacklight",
   "dndNotificationBacklight",

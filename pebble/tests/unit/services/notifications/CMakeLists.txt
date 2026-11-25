@@ -15,6 +15,13 @@ pebble_unit_test(test_notification_storage
     pebble/tests/unit/support/fakes/fake_tz_storage.c
 )
 
+pebble_unit_test(test_notification_sync
+  MODULES time
+  SOURCES
+    pebble/src/services/notifications/notification_sync.c
+    tests/unit/support/fakes/fake_rtc.c
+)
+
 pebble_unit_test(test_ancs_notifications
   MODULES timeline_item time
   SOURCES

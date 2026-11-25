@@ -13,6 +13,7 @@
 #include <pebble/apps/system/launcher/default/menu_layer.h>
 #include <pebble/core/events.h>
 #include <pebble/process_state/app_state/app_state.h>
+#include <pebble/services/notifications/notification_sync.h>
 #include <pebble/shell/normal/app_idle_timeout.h>
 #include <pebble/shell/prefs.h>
 
@@ -176,6 +177,8 @@ static void prv_main(void) {
   }
 
   prv_launcher_menu_window_push();
+  // Opening the launcher often leads to the Notifications app: check before it opens.
+  notification_sync_check();
 
   app_idle_timeout_start(APP_IDLE_TIMEOUT_LAUNCHER_MS);
 
