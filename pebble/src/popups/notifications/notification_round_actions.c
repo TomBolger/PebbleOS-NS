@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include <pbl/i18n/i18n.h>
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 
@@ -16,6 +17,7 @@
 #include <pebble/applib/graphics/graphics.h>
 #include <pebble/applib/graphics/graphics_circle.h>
 #include <pebble/applib/graphics/text.h>
+#include <pebble/applib/ui/action_menu_hierarchy.h>
 #include <pebble/applib/ui/action_menu_window_private.h>
 #include <pebble/applib/ui/animation.h>
 #include <pebble/applib/ui/layer.h>
@@ -24,6 +26,7 @@
 #include <pebble/applib/ui/window.h>
 #include <pebble/services/notifications/notification_style.h>
 #include <pebble/services/timeline/notification_layout.h>
+#include <pebble/services/timeline/timeline_actions.h>
 
 #ifdef CONFIG_TOUCH
 #include <pebble/applib/ui/recognizer/pan.h>
@@ -671,6 +674,41 @@ bool notification_round_actions_open(Window *window, ActionMenu *action_menu,
   prv_touch_register();
   prv_run_motion(1000);
   return true;
+}
+
+static void prv_timeline_menu_host_close(ActionMenu *action_menu, bool animated, void *context) {
+  // Only the menu shown: one that could not open must not close another's
+  if (s_menu.action_menu == action_menu) {
+    notification_round_actions_close(animated);
+  }
+}
+
+static const ActionMenuHost s_timeline_menu_host = {
+  .close = prv_timeline_menu_host_close,
+};
+
+static void prv_timeline_menu_closed(ActionMenu *action_menu, void *context) {
+  action_menu_hosted_did_close(action_menu);
+}
+
+ActionMenu *notification_round_actions_open_timeline_menu(
+    Window *window, ActionMenuConfig *config, WindowStack *window_stack,
+    const NotificationRoundActionsBanner *banner) {
+  ActionMenu *action_menu = timeline_actions_open_hosted_action_menu(
+      config, window_stack, &s_timeline_menu_host, nullptr);
+  if (!action_menu) {
+    action_menu_hierarchy_destroy(config->root_level, nullptr, nullptr);
+    pbl_i18n_free_all(config->root_level);
+    return nullptr;
+  }
+  if (!notification_round_actions_open(window, action_menu, banner, prv_timeline_menu_closed,
+                                       nullptr)) {
+    // Nothing on screen to close: finish it off right away
+    action_menu_close(action_menu, false);
+    action_menu_hosted_did_close(action_menu);
+    return nullptr;
+  }
+  return action_menu;
 }
 
 void notification_round_actions_close(bool animated) {
