@@ -27,6 +27,7 @@
 #include <pebble/services/activity/activity_algorithm.h>
 #include <pebble/services/activity/activity_insights.h>
 #include <pebble/services/data_logging/data_logging_service.h>
+#include <pebble/services/time.h>
 #include <pebble/shell/prefs.h>
 
 #define CURRENT_STEP_AVG 500
@@ -350,7 +351,8 @@ static void prv_debug_cmd_sleep_sessions(int index, void *context) {
     // Write start time
     struct pbl_tm local_tm;
     char temp[32];
-    pbl_localtime_r(&session->start_utc, &local_tm);
+    const time_t start_utc = session->start_utc;
+    pbl_localtime_r(&start_utc, &local_tm);
     pbl_strftime_r(temp, sizeof(temp), "%H:%M", &local_tm);
     safe_strcat(data->debug_card.dialog_text, temp, sizeof(data->debug_card.dialog_text));
 
@@ -419,7 +421,8 @@ static void prv_debug_cmd_step_sessions(int index, void *context) {
     // Write start time
     struct pbl_tm local_tm;
     char temp[64];
-    pbl_localtime_r(&session->start_utc, &local_tm);
+    const time_t start_utc = session->start_utc;
+    pbl_localtime_r(&start_utc, &local_tm);
     pbl_strftime_r(temp, sizeof(temp), "%H:%M", &local_tm);
     safe_strcat(data->debug_card.dialog_text, temp, sizeof(data->debug_card.dialog_text));
 
