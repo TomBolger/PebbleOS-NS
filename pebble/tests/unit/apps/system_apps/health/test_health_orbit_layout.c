@@ -72,10 +72,24 @@ PBL_TEST(health_orbit_layout, notch_points_at_the_middle_row) {
   const GPoint tip = health_orbit_notch_tip(DISPLAY, 0);
   pbl_test_assert_eq(tip.y, MID_Y);
   pbl_test_assert_eq(tip.x, PBL_DISPLAY_WIDTH - timeline_list_sidebar_depth(&notched, MID_Y));
-  // Turned to the top, it points up at the middle column
+  // Turned to the top, it points up at the middle column from the banner's edge, closed
   const GPoint top = health_orbit_notch_tip(DISPLAY, -QUARTER);
   pbl_test_assert_eq(top.x, PBL_DISPLAY_WIDTH / 2);
-  pbl_test_assert_eq(top.y, PBL_DISPLAY_WIDTH - tip.x - 1);
+  pbl_test_assert_eq(top.y, LAYOUT_TOP_BANNER_HEIGHT_ROUND - 1);
+}
+
+PBL_TEST(health_orbit_layout, notch_closes_as_the_sidebar_turns_up) {
+  pbl_test_assert_eq(health_orbit_notch_width(0), HEALTH_ORBIT_NOTCH_WIDTH);
+  pbl_test_assert_eq(health_orbit_notch_width(-QUARTER / 2), HEALTH_ORBIT_NOTCH_WIDTH / 2);
+  pbl_test_assert_eq(health_orbit_notch_width(-QUARTER), 0);
+  // Past the top, as the turn overshoots, it stays closed
+  pbl_test_assert_eq(health_orbit_notch_width(-QUARTER - QUARTER / 10), 0);
+  int16_t last = HEALTH_ORBIT_NOTCH_WIDTH;
+  for (int32_t turn = 0; turn >= -QUARTER; turn -= QUARTER / 16) {
+    const int16_t width = health_orbit_notch_width(turn);
+    pbl_test_assert(width <= last);
+    last = width;
+  }
 }
 
 PBL_TEST(health_orbit_layout, bubbles_orbit_the_sidebar) {
