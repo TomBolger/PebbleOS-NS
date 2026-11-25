@@ -17,6 +17,9 @@ const PebbleProcessMd *notifications_clear_history_app_get_info(void);
 //! Clearing the notification history, from the Notifications app or its quick launch action.
 //! The phone resends what it still has, so clearing dismisses every notification there too.
 
+//! The label of the Notifications list's last row, which clears it, untranslated.
+const char *notifications_clear_row_label(void);
+
 //! The question asked first, untranslated.
 const char *notifications_clear_question(void);
 
