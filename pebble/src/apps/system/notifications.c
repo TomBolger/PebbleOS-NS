@@ -218,11 +218,12 @@ static void prv_dialog_unloaded(void *context) {
 
 static void prv_confirmed_handler(ClickRecognizerRef recognizer, void *context) {
   NotificationsData *data = context;
-  notification_storage_reset_and_init();
-  prv_loaded_notification_list_deinit(data->loaded_notification_list);
-  data->loaded_notification_list = nullptr;
-  notification_shade_deinit(&data->shade);
-  notification_shade_init_with_prefs(&data->shade);
+  if (notifications_clear_history()) {
+    prv_loaded_notification_list_deinit(data->loaded_notification_list);
+    data->loaded_notification_list = nullptr;
+    notification_shade_deinit(&data->shade);
+    notification_shade_init_with_prefs(&data->shade);
+  }
   actionable_dialog_pop(data->actionable_dialog);
 
   // Create and display DONE dialog
@@ -254,7 +255,7 @@ static void prv_settings_clear_history_window_push(NotificationsData *data) {
   actionable_dialog_set_click_config_provider(actionable_dialog, prv_dialog_click_config);
   actionable_dialog_set_action_bar_type(actionable_dialog, DialogActionBarConfirm, nullptr);
   Dialog *dialog = actionable_dialog_get_dialog(actionable_dialog);
-  dialog_set_text(dialog, pbl_i18n_get("Clear history?", data));
+  dialog_set_text(dialog, pbl_i18n_get(notifications_clear_question(), data));
   TimelineResourceInfo timeline_res = {
     .res_id = TIMELINE_RESOURCE_GENERIC_QUESTION,
   };

@@ -7,6 +7,12 @@ pebble_unit_test(test_notifications_shade
   OVERRIDES applib_malloc
 )
 
+pebble_unit_test(test_notifications_clear
+  SOURCES
+    pebble/src/apps/system/notifications_clear.c
+  OVERRIDES nimble_ble
+)
+
 pebble_unit_test(test_notifications_round_path
   SOURCES
     pebble/src/apps/system/notifications_round_path.c
