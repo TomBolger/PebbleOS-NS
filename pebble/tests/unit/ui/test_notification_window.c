@@ -1530,19 +1530,6 @@ PBL_TEST(notification_window, round_actions_scroll) {
 #endif
 }
 
-PBL_TEST(notification_window, round_actions_ease) {
-#if PBL_ROUND
-  pbl_test_assert_eq(notification_round_actions_ease(0), 0);
-  pbl_test_assert_eq(notification_round_actions_ease(1000), 1000);
-  // It overshoots on the way and settles back.
-  int32_t peak = 0;
-  for (int32_t t = 0; t <= 1000; t += 10) {
-    peak = PBL_MAX(peak, notification_round_actions_ease(t));
-  }
-  pbl_test_assert(peak > 1000 && peak < 1100);
-#endif
-}
-
 PBL_TEST(notification_window, banner_round_geometry) {
 #if PBL_ROUND
   const int16_t r = BANNER_CIRCLE_RADIUS;

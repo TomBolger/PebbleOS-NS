@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 
+#include <pbl/util/math.h>
 #include <pbl/util/size.h>
 
 #include <pbl_test.h>
@@ -132,4 +133,21 @@ PBL_TEST(animation_interpolate, moook_custom) {
 
   pbl_test_assert_eq(
       20000, interpolate_moook_custom(ANIMATION_NORMALIZED_MAX, -20000, 20000, &s_custom_moook));
+}
+
+PBL_TEST(animation_interpolate, ease_out_overshoot) {
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(0), 0);
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(1000), 1000);
+  // The round menus' and banners' curve, exactly
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(100), 369);
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(250), 748);
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(500), 1025);
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(750), 1041);
+  pbl_test_assert_eq(interpolate_ease_out_overshoot(900), 1010);
+  // It overshoots on the way and settles back
+  int32_t peak = 0;
+  for (int32_t t = 0; t <= 1000; t++) {
+    peak = PBL_MAX(peak, interpolate_ease_out_overshoot(t));
+  }
+  pbl_test_assert_eq(peak, 1055);
 }
