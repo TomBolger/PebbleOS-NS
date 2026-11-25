@@ -486,26 +486,6 @@ void test_notification_window__emoji(void) {
   FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 }
 
-#include <popups/notifications/notification_round_actions.h>
-
-// The round action menu only exists on round watches.
-
-void test_notification_window__round_actions_scroll(void) {
-#if PBL_ROUND
-  // Up to five rows never scroll: the selection walks down the screen.
-  for (uint16_t i = 0; i < 5; i++) {
-    cl_assert_equal_i(notification_round_actions_scroll_for(i, 5, 38), 0);
-  }
-  // With more, the list scrolls under the selection once it reaches the centre...
-  cl_assert_equal_i(notification_round_actions_scroll_for(2, 10, 38), 0);
-  cl_assert_equal_i(notification_round_actions_scroll_for(3, 10, 38), 38);
-  cl_assert_equal_i(notification_round_actions_scroll_for(7, 10, 38), 5 * 38);
-  // ...and stops with the last row two below the centre.
-  cl_assert_equal_i(notification_round_actions_scroll_for(8, 10, 38), 5 * 38);
-  cl_assert_equal_i(notification_round_actions_scroll_for(9, 10, 38), 5 * 38);
-#endif
-}
-
 void test_notification_window__banner_round_geometry(void) {
 #if PBL_ROUND
   const int16_t r = BANNER_CIRCLE_RADIUS;
@@ -584,4 +564,110 @@ void test_notification_window__presented_list_append(void) {
   cl_assert(uuid_equal(notifications_presented_list_first(), &c));
   cl_assert_equal_i(notifications_presented_list_count(), 3);
   notifications_presented_list_deinit(nullptr, nullptr);
+}
+
+#if PBL_ROUND
+// The round action menu is drawn over the card, in its window.
+static ActionMenu s_round_menu;
+static bool s_round_menu_frozen;
+static int s_window_removals;
+static EventedTimerCallback s_timer_callback;
+static Window *s_top_window;
+
+bool action_menu_is_hosted(ActionMenu *action_menu) {
+  return true;
+}
+
+bool action_menu_is_frozen(ActionMenu *action_menu) {
+  return s_round_menu_frozen;
+}
+
+bool window_stack_remove(Window *window, bool animated) {
+  s_window_removals++;
+  return true;
+}
+
+EventedTimerID evented_timer_register_or_reschedule(EventedTimerID timer_id, uint32_t timeout_ms,
+                                                    EventedTimerCallback callback, void *data) {
+  s_timer_callback = callback;
+  return 1;
+}
+
+Window *app_window_stack_get_top_window(void) {
+  return s_top_window;
+}
+
+void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item, void *context);
+void prv_poof_stopped(Animation *animation, bool finished, void *context);
+
+static void prv_open_history_with_round_menu(Uuid *id) {
+  notification_window_init(false /* is_modal */);
+  notifications_presented_list_init();
+  notifications_presented_list_add(id, NotificationMobile);
+  notifications_presented_list_set_current(id);
+  s_notification_window_data.action_menu = &s_round_menu;
+  s_round_menu_frozen = false;
+  s_window_removals = 0;
+  s_timer_callback = nullptr;
+  s_top_window = &s_notification_window_data.window;
+}
+
+#endif
+
+// The last notification going while the menu waits on a reply keeps the window, and with it the
+// menu the reply holds, until the menu closes.
+void test_notification_window__round_menu_waiting_keeps_window(void) {
+#if PBL_ROUND
+  Uuid id = {1};
+  prv_open_history_with_round_menu(&id);
+  s_round_menu_frozen = true;
+
+  app_notification_window_remove_notification_by_id(&id);
+  cl_assert_equal_i(s_window_removals, 0);
+  cl_assert(s_notification_window_data.action_menu == &s_round_menu);
+
+  s_round_menu_frozen = false;
+  prv_action_menu_did_close(&s_round_menu, nullptr, nullptr);
+  cl_assert(s_timer_callback);
+  s_timer_callback(&s_notification_window_data);
+  cl_assert_equal_i(s_window_removals, 1);
+
+  s_notification_window_data.action_menu = nullptr;
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
+}
+
+// A notification arriving while the round menu is open waits under it, as under a menu window.
+void test_notification_window__round_menu_keeps_card(void) {
+#if PBL_ROUND
+  Uuid id = {1}, newer = {2};
+  prv_open_history_with_round_menu(&id);
+
+  app_notification_window_add_new_notification_by_id(&newer);
+  cl_assert(uuid_equal(notifications_presented_list_current(), &id));
+  cl_assert(uuid_equal(notifications_presented_list_first(), &newer));
+
+  s_notification_window_data.action_menu = nullptr;
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
+}
+
+// Dismissing the last notification lets its poof play before the window goes.
+void test_notification_window__poof_plays_before_pop(void) {
+#if PBL_ROUND
+  Uuid id = {1};
+  prv_open_history_with_round_menu(&id);
+  s_notification_window_data.action_menu = nullptr;
+  Animation *poof = (Animation *)&s_round_menu;
+  s_notification_window_data.poof_animation = poof;
+
+  app_notification_window_remove_notification_by_id(&id);
+  cl_assert_equal_i(s_window_removals, 0);
+
+  prv_poof_stopped(poof, true /* finished */, &s_notification_window_data);
+  cl_assert_equal_i(s_window_removals, 1);
+  cl_assert(!s_notification_window_data.poof_animation);
+
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
 }
