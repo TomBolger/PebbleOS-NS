@@ -369,3 +369,32 @@ pebble_unit_test(test_health_orbit_layout
     pebble/src/apps/system/timeline/list_layout.c
   PLATFORMS gabbro
 )
+
+pebble_unit_test(test_health_orbit_view
+  MODULES resources graphics_bitdepth gdraw text_render png time
+  SOURCES
+    pebble/src/applib/graphics/gdraw_command_transforms.c
+    pebble/src/applib/graphics/gtransform.c
+    pebble/src/applib/graphics/text_resources.c
+    pebble/src/applib/ui/animation_interpolate.c
+    pebble/src/applib/ui/layer.c
+    pebble/src/applib/ui/menu_layer_round.c
+    pebble/src/applib/ui/window.c
+    pebble/src/applib/pbl_std/strftime.c
+    pebble/src/applib/pbl_std/timelocal.c
+    pebble/src/apps/system/health/data.c
+    pebble/src/apps/system/health/orbit_card.c
+    pebble/src/apps/system/health/orbit_layout.c
+    pebble/src/apps/system/timeline/list_layout.c
+    pebble/src/services/activity/health_util.c
+    pebble/src/shell/system_theme_style.c
+    subsys/logging/hexdump.c
+    pebble/tests/unit/support/fakes/fake_clock.c
+    pebble/tests/unit/support/fakes/fake_gbitmap_get_data_row.c
+    tests/unit/support/fakes/fake_rtc.c
+    pebble/tests/unit/support/stubs/stubs_animation.c
+    pebble/tests/unit/support/stubs/stubs_system_theme.c
+  PLATFORMS gabbro
+  DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1
+  TEST_IMAGES
+)

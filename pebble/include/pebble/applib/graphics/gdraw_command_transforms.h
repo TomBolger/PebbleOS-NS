@@ -166,4 +166,5 @@ void gdraw_command_list_scale_stroke_width(GDrawCommandList *list, Fixed_S16_3 f
                                            GStrokeWidthOp from_op, GStrokeWidthOp to_op,
                                            AnimationProgress progress);
 
+void gdraw_command_list_replace_color(GDrawCommandList *list, GColor from, GColor to);
 void gdraw_command_replace_color(GDrawCommand *command, GColor from, GColor to);

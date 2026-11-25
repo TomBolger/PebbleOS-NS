@@ -444,3 +444,22 @@ void gdraw_command_replace_color(GDrawCommand *command, GColor from, GColor to) 
     command->stroke_color = to;
   }
 }
+
+typedef struct {
+  GColor from;
+  GColor to;
+} ReplaceColorCBContext;
+
+static bool prv_replace_color(GDrawCommand *command, uint32_t index, void *context) {
+  ReplaceColorCBContext *cb_context = context;
+  gdraw_command_replace_color(command, cb_context->from, cb_context->to);
+  return true;
+}
+
+void gdraw_command_list_replace_color(GDrawCommandList *list, GColor from, GColor to) {
+  ReplaceColorCBContext context = {
+    .from = from,
+    .to = to,
+  };
+  gdraw_command_list_iterate(list, prv_replace_color, &context);
+}
