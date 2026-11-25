@@ -321,6 +321,24 @@ PBL_TEST(timeline_actions, dismiss_all_stored_empty) {
 // Item action menus
 ///////////////////////////
 
+static TimelineItemAction s_open_app_action = {
+  .id = 0,
+  .type = TimelineItemActionTypeOpenWatchApp,
+  .attr_list = (AttributeList){
+    .num_attributes = 1, .attributes = (Attribute[1]){{.id = AttributeIdTitle, .cstring = "More"}}
+  }
+};
+
+static TimelineItemAction s_remote_remove_action = {
+  .id = 1,
+  .type = TimelineItemActionTypeRemoteRemove,
+};
+
+static TimelineItemAction s_generic_action = {
+  .id = 2,
+  .type = TimelineItemActionTypeGeneric,
+};
+
 static TimelineItem prv_item(TimelineItemType type, LayoutId layout, TimelineItemAction *actions,
                              uint8_t num_actions) {
   return (TimelineItem){
@@ -333,8 +351,32 @@ static TimelineItem prv_item(TimelineItemType type, LayoutId layout, TimelineIte
 PBL_TEST(timeline_actions, item_menu_never_empty) {
   TimelineItem pin = prv_item(TimelineItemTypePin, LayoutIdGeneric, nullptr, 0);
   pbl_test_assert(timeline_actions_has_item_menu(&pin));
+  pbl_test_assert(!timeline_actions_perform_sole_action(&pin));
 
   TimelineItem notification =
       prv_item(TimelineItemTypeNotification, LayoutIdNotification, nullptr, 0);
   pbl_test_assert(!timeline_actions_has_item_menu(&notification));
+}
+
+// A single action that only opens something is performed without a menu
+PBL_TEST(timeline_actions, sole_opening_action) {
+  TimelineItem weather = prv_item(TimelineItemTypePin, LayoutIdWeather, &s_open_app_action, 1);
+  pbl_test_assert(timeline_actions_perform_sole_action(&weather));
+
+  TimelineItem generic = prv_item(TimelineItemTypePin, LayoutIdGeneric, &s_generic_action, 1);
+  pbl_test_assert(!timeline_actions_perform_sole_action(&generic));
+
+  TimelineItem remove = prv_item(TimelineItemTypePin, LayoutIdGeneric, &s_remote_remove_action, 1);
+  pbl_test_assert(!timeline_actions_perform_sole_action(&remove));
+}
+
+// Calendar pins always offer Remove, so a single phone action still opens the menu
+PBL_TEST(timeline_actions, calendar_remove) {
+  TimelineItem calendar = prv_item(TimelineItemTypePin, LayoutIdCalendar, &s_open_app_action, 1);
+  pbl_test_assert(timeline_actions_has_item_menu(&calendar));
+  pbl_test_assert(!timeline_actions_perform_sole_action(&calendar));
+
+  TimelineItemAction actions[] = {s_open_app_action, s_remote_remove_action};
+  TimelineItem with_remove = prv_item(TimelineItemTypePin, LayoutIdCalendar, actions, 2);
+  pbl_test_assert(!timeline_actions_perform_sole_action(&with_remove));
 }
