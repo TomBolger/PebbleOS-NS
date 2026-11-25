@@ -121,6 +121,23 @@ PBL_TEST(health_orbit_view, render_today) {
   pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
+PBL_TEST(health_orbit_view, render_today_no_data) {
+  s_data = (HealthData){};
+  prv_render(&s_data, HealthOrbitSectionToday);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_today_large) {
+  s_data = prv_sample_data();
+  s_data.step_data[0] = 98765;
+  s_data.sleep_data[0] = HOURS(11, 58);
+  s_data.deep_sleep = HOURS(10, 59);
+  s_data.current_distance_meters = 88800;
+  s_data.current_active_seconds = 888 * PBL_SEC_PER_MIN;
+  prv_render(&s_data, HealthOrbitSectionToday);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
 PBL_TEST(health_orbit_view, render_steps) {
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionSteps);
