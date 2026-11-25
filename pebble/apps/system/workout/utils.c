@@ -9,11 +9,19 @@
 #include <pbl/kernel/fatal.h>
 #include <pbl/kernel/time.h>
 #include <pbl/services/activity/activity.h>
+#include <pbl/services/activity/activity_private.h>
 #include <pbl/services/activity/workout_service.h>
 #include <pbl/services/timeline/timeline.h>
 
 #include <applib/app_malloc.h>
+#include <popups/health_tracking_ui.h>
+#include <resource/resource_ids.auto.h>
 #include <resource/timeline_resource_ids.auto.h>
+
+// Workout app versions
+// 0: Invalid (app was never opened)
+// 1: Initial version
+#define CURRENT_WORKOUT_APP_VERSION 1
 
 static TimelineItem *prv_create_abandoned_workout_notification(void) {
   const char *msg = pbl_i18n_noop(
@@ -157,4 +165,17 @@ bool workout_utils_find_ongoing_activity_session(ActivitySession *session_out) {
   app_free(sessions);
 
   return found_session;
+}
+
+void workout_utils_note_app_opened(void) {
+  if (activity_is_hrm_present() &&
+      activity_prefs_get_workout_app_opened_version() != CURRENT_WORKOUT_APP_VERSION) {
+    /// Workout app first use text
+    static const char *msg = pbl_i18n_noop(
+        "Wear your watch snug and 2 fingers' width above "
+        "your wrist bone for best results.");
+    health_tracking_ui_show_message(RESOURCE_ID_WORKOUT_APP_HR_PULSE_TINY, msg, true);
+  }
+
+  activity_prefs_set_workout_app_opened_version(CURRENT_WORKOUT_APP_VERSION);
 }
