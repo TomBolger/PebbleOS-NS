@@ -15,7 +15,8 @@ const PebbleProcessMd *notifications_app_get_info();
 const PebbleProcessMd *notifications_clear_history_app_get_info(void);
 
 //! Clearing the notification history, from the Notifications app or its quick launch action.
-//! The phone resends what it still has, so clearing dismisses every notification there too.
+//! With a phone mirroring its shade, which resends what it still has, clearing dismisses every
+//! notification on the phone too. Otherwise it clears the watch only, as stock does.
 
 //! The label of the Notifications list's last row, which clears it, untranslated.
 const char *notifications_clear_row_label(void);
