@@ -17,6 +17,7 @@ pbl feed calendar --clear                # remove every pin
 pbl feed notifications                   # a few messages from two senders
 pbl feed notifications --sender Anna --body "Lunch?" --app WhatsApp
 pbl feed notifications --sender Anna --body "Look" --image   # with a picture; keeps serving it
+pbl feed notifications --stock           # as the stock Core app sends them
 pbl feed notifications --clear           # remove every notification
 ```
 
