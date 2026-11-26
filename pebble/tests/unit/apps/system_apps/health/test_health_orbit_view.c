@@ -890,8 +890,15 @@ PBL_TEST(health_orbit_view, workout_pauses_ends_and_shows_its_summary) {
   prv_render_workout();
   prv_select_click_handler(nullptr, s_view);
   prv_rest(s_view);
-  // Down does nothing while it runs
+  // Its buttons' bubbles show
+  pbl_test_assert_eq(s_view->workout.button_radius, HEALTH_WORKOUT_BUTTON_RADIUS);
+  // Down, by the End bubble, asks to end it while it runs too, and Up takes that back, running
   prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusEnd);
+  pbl_test_assert(!s_workout.paused);
+  prv_up_down(s_view, false /* down */);
+  prv_rest(s_view);
   pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
   // Select pauses and resumes
   prv_select_click_handler(nullptr, s_view);
@@ -918,6 +925,8 @@ PBL_TEST(health_orbit_view, workout_pauses_ends_and_shows_its_summary) {
   prv_rest(s_view);
   pbl_test_assert_eq(s_workout.stops, 1);
   pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+  // Its buttons are done with
+  pbl_test_assert_eq(s_view->workout.button_radius, 0);
   pbl_test_assert_eq(s_view->workout.workout.steps, 3912);
   // Its summary stays as the ticks go on
   prv_workout_tick(s_view);
@@ -1002,4 +1011,44 @@ PBL_TEST(health_orbit_view, workout_card_follows_the_workout_every_second) {
   pbl_test_assert_eq(health_data_workout_get(&s_data)->duration_s, 23 * PBL_SEC_PER_MIN + 46);
   pbl_test_assert(!health_data_workout_get(&s_data)->auto_detected);
   pbl_test_assert(s_view->window.is_render_scheduled);
+}
+
+PBL_TEST(health_orbit_view, workout_ends_while_running) {
+  // Down then Select ends a running workout, the asking line rolling back if taken back
+  prv_set_run();
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_back_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(s_view->week);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusRunning);
+  prv_up_down(s_view, true /* down */);
+  prv_rest(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert(!s_workout.ongoing);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusComplete);
+}
+
+PBL_TEST(health_orbit_view, workout_buttons_wait_for_the_countdown) {
+  prv_render_workout();
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.button_radius, 0);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.button_radius, 0);
+  for (int i = 0; i < HEALTH_WORKOUT_COUNTDOWN; i++) {
+    prv_workout_tick(s_view);
+    prv_rest(s_view);
+  }
+  pbl_test_assert_eq(s_view->workout.button_radius, HEALTH_WORKOUT_BUTTON_RADIUS);
 }

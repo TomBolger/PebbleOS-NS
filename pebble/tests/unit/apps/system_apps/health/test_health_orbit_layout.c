@@ -328,7 +328,7 @@ PBL_TEST(health_orbit_layout, week_rows_fit_below_the_banner) {
 
 //! Checks the rows of \a list are as tall as \a height, one under the other clear of the banner,
 //! centered, their round ends inside the bezel
-static void prv_check_list_rows(HealthOrbitList list, int16_t height) {
+static void prv_check_list_rows(HealthOrbitList list, int16_t height, bool centered) {
   const int16_t display_radius = PBL_DISPLAY_WIDTH / 2;
   int16_t last_bottom = LAYOUT_TOP_BANNER_CENTER_Y_ROUND + HEALTH_ORBIT_RADIUS;
   for (int i = 0; i < health_orbit_list_num_rows(list); i++) {
@@ -337,8 +337,10 @@ static void prv_check_list_rows(HealthOrbitList list, int16_t height) {
     pbl_test_assert_eq(pill.box.size.h, height);
     pbl_test_assert(pill.box.origin.y > last_bottom);
     last_bottom = grect_get_max_y(&pill.box);
-    pbl_test_assert(PBL_ABS(pill.box.origin.x + grect_get_max_x(&pill.box) - PBL_DISPLAY_WIDTH) <=
-                    1);
+    if (centered) {
+      pbl_test_assert(PBL_ABS(pill.box.origin.x + grect_get_max_x(&pill.box) - PBL_DISPLAY_WIDTH) <=
+                      1);
+    }
     const GPoint end_center =
         GPoint(grect_get_max_x(&pill.box) - pill.radius, pill.box.origin.y + pill.radius);
     const int16_t far_y = PBL_MAX(PBL_ABS(pill.box.origin.y + pill.radius - MID_Y),
@@ -357,17 +359,51 @@ static void prv_check_list_rows(HealthOrbitList list, int16_t height) {
 PBL_TEST(health_orbit_layout, workout_rows_fit_below_the_banner) {
   // The kinds of workout are three tall rows, room for their icons
   pbl_test_assert_eq(health_orbit_list_num_rows(HealthOrbitListWorkoutKinds), 3);
-  prv_check_list_rows(HealthOrbitListWorkoutKinds, HEALTH_WORKOUT_KIND_ROW_HEIGHT);
-  // The workout's measures are the week's rows below the two its time takes
-  prv_check_list_rows(HealthOrbitListWorkout, HEALTH_WEEK_ROW_HEIGHT);
+  prv_check_list_rows(HealthOrbitListWorkoutKinds, HEALTH_WORKOUT_KIND_ROW_HEIGHT, true);
+  // The workout's measures are the week's rows below the two its time takes, ending clear of the
+  // buttons' bubbles, so centered on what the bezel and the bubbles leave
+  prv_check_list_rows(HealthOrbitListWorkout, HEALTH_WEEK_ROW_HEIGHT, false);
   for (int i = 0; i < health_orbit_list_num_rows(HealthOrbitListWorkout); i++) {
     MenuRoundShape measure;
     MenuRoundShape week;
     health_orbit_list_row(DISPLAY, HealthOrbitListWorkout, i, &measure);
     health_orbit_week_row(DISPLAY, i + HEALTH_WORKOUT_FIRST_ROW, &week);
-    pbl_test_assert_grect_eq(measure.box, week.box);
+    pbl_test_assert_gpoint_eq(measure.box.origin, week.box.origin);
+    pbl_test_assert_eq(measure.box.size.h, week.box.size.h);
+    pbl_test_assert_eq(
+        grect_get_max_x(&measure.box),
+        PBL_MIN(grect_get_max_x(&week.box), health_orbit_workout_rows_right(DISPLAY)));
   }
   // The week is as it was
-  prv_check_list_rows(HealthOrbitListWeek, HEALTH_WEEK_ROW_HEIGHT);
+  prv_check_list_rows(HealthOrbitListWeek, HEALTH_WEEK_ROW_HEIGHT, true);
   pbl_test_assert_eq(health_orbit_list_num_rows(HealthOrbitListWeek), 7);
+}
+
+PBL_TEST(health_orbit_layout, workout_buttons_are_by_their_buttons) {
+  const GPoint select = health_orbit_workout_button_center(DISPLAY, false /* down */);
+  const GPoint down = health_orbit_workout_button_center(DISPLAY, true /* down */);
+  // By Select at the middle, by Down below it as far as the action bar's icons are
+  pbl_test_assert_eq(select.y, MID_Y);
+  pbl_test_assert_eq(down.y - select.y, HEALTH_WORKOUT_BUTTON_PITCH);
+  pbl_test_assert(down.x < select.x);
+  // Inside the bezel, the gap from it, and apart from each other
+  const GPoint display_center = GPoint(PBL_DISPLAY_WIDTH / 2, MID_Y);
+  for (int i = 0; i < 2; i++) {
+    const GPoint center = i ? down : select;
+    const int32_t reach = prv_distance(center, display_center) + HEALTH_WORKOUT_BUTTON_RADIUS;
+    pbl_test_assert(reach <= PBL_DISPLAY_WIDTH / 2 - HEALTH_WORKOUT_BUTTON_BEZEL_GAP + 1);
+    pbl_test_assert(reach >= PBL_DISPLAY_WIDTH / 2 - HEALTH_WORKOUT_BUTTON_BEZEL_GAP - 1);
+  }
+  pbl_test_assert(prv_distance(select, down) > 2 * HEALTH_WORKOUT_BUTTON_RADIUS);
+  // The rows end the gap left of both
+  const int16_t right = health_orbit_workout_rows_right(DISPLAY);
+  pbl_test_assert_eq(right, PBL_MIN(select.x, down.x) - HEALTH_WORKOUT_BUTTON_RADIUS -
+                                HEALTH_WORKOUT_BUTTON_ROWS_GAP);
+  for (int i = 0; i < health_orbit_list_num_rows(HealthOrbitListWorkout); i++) {
+    MenuRoundShape pill;
+    pbl_test_assert(health_orbit_list_row(DISPLAY, HealthOrbitListWorkout, i, &pill));
+    pbl_test_assert(grect_get_max_x(&pill.box) <= right);
+    // Still wide enough for a measure
+    pbl_test_assert(pill.box.size.w >= 140);
+  }
 }
