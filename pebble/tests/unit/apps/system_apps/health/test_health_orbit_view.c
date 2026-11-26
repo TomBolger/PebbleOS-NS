@@ -831,8 +831,11 @@ PBL_TEST(health_orbit_view, workout_is_after_sleep_and_wraps) {
   pbl_test_assert_eq(s_view->orbit_target + HEALTH_ORBIT_LENGTH,
                      HealthOrbitSectionWorkout * HEALTH_ORBIT_STEP);
   prv_rest(s_view);
-  // Its card has the kinds' icons
-  pbl_test_assert(s_view->card.kind_icons == s_view->kind_icons);
+  // Its card has the large run shoe, and the kinds to start their icons
+  pbl_test_assert(s_view->card.run_icon == s_view->run_icon);
+  pbl_test_assert(s_view->run_icon);
+  pbl_test_assert_eq(gdraw_command_image_get_bounds_size(s_view->run_icon).w,
+                     HEALTH_ORBIT_WORKOUT_SHOE_WIDTH);
   pbl_test_assert(s_view->kind_icons[0] && s_view->kind_icons[1] && s_view->kind_icons[2]);
 }
 
