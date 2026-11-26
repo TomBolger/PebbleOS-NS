@@ -8,6 +8,8 @@
 #include <apps/system/notifications.h>
 #include <clar.h>
 
+// Built twice: with CONFIG_NOTIFICATION_MIRROR, and without it as stock
+
 static int s_storage_resets;
 static int s_phone_dismissals;
 static bool s_pp_connected;
@@ -39,30 +41,37 @@ void test_notifications_clear__initialize(void) {
 void test_notifications_clear__cleanup(void) {
 }
 
+#ifdef CONFIG_NOTIFICATION_MIRROR
+static const bool s_mirror = true;
+#else
+static const bool s_mirror = false;
+#endif
+
+// Mirroring, the phone resends what it still has, so clearing asks to dismiss each notification
+// there too, and does; without it, as stock, the watch's history is cleared only
 void test_notifications_clear__row_label(void) {
-  cl_assert_equal_s(notifications_clear_row_label(), "Dismiss All");
+  cl_assert_equal_s(notifications_clear_row_label(), s_mirror ? "Dismiss All" : "Clear All");
 }
 
-// The phone resends what it still has, so clearing asks to dismiss each notification there too,
-// and does
 void test_notifications_clear__question(void) {
+  const char *const connected_question =
+      s_mirror ? "Dismiss all notifications on your phone and watch?" : "Clear history?";
   s_pp_connected = true;
-  cl_assert_equal_s(notifications_clear_question(),
-                    "Dismiss all notifications on your phone and watch?");
+  cl_assert_equal_s(notifications_clear_question(), connected_question);
   s_pp_connected = false;
   s_le_connected = true;
-  cl_assert_equal_s(notifications_clear_question(),
-                    "Dismiss all notifications on your phone and watch?");
+  cl_assert_equal_s(notifications_clear_question(), connected_question);
   s_le_connected = false;
-  cl_assert_equal_s(notifications_clear_question(), "Phone not connected. Clear the watch only?");
+  cl_assert_equal_s(notifications_clear_question(),
+                    s_mirror ? "Phone not connected. Clear the watch only?" : "Clear history?");
 }
 
 void test_notifications_clear__clears(void) {
   for (int connected = 0; connected < 2; connected++) {
     s_pp_connected = s_le_connected = connected;
-    // The history empties as the phone is told
-    cl_assert(!notifications_clear_history());
+    // Stock's history is empty at once, the mirror's as the phone is told
+    cl_assert_equal_b(notifications_clear_history(), !s_mirror);
   }
-  cl_assert_equal_i(s_phone_dismissals, 2);
-  cl_assert_equal_i(s_storage_resets, 0);
+  cl_assert_equal_i(s_phone_dismissals, s_mirror ? 2 : 0);
+  cl_assert_equal_i(s_storage_resets, s_mirror ? 0 : 2);
 }
