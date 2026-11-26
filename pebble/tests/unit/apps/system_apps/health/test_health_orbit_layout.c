@@ -389,9 +389,10 @@ PBL_TEST(health_orbit_layout, workout_rows_fit_below_the_banner) {
 PBL_TEST(health_orbit_layout, workout_buttons_are_by_their_buttons) {
   const GPoint select = health_orbit_workout_button_center(DISPLAY, false /* down */);
   const GPoint down = health_orbit_workout_button_center(DISPLAY, true /* down */);
-  // By Select at the middle, by Down below it as far as the action bar's icons are
-  pbl_test_assert_eq(select.y, MID_Y);
-  pbl_test_assert_eq(down.y - select.y, HEALTH_WORKOUT_BUTTON_PITCH);
+  // Level with the buttons, as the round action bar's icons are: Select's in the middle, Down's
+  // its height and margin above the bottom on gabbro
+  pbl_test_assert_eq(select.y, PBL_DISPLAY_HEIGHT / 2);
+  pbl_test_assert_eq(down.y, PBL_DISPLAY_HEIGHT - 80 - 18 / 2);
   pbl_test_assert(down.x < select.x);
   // Inside the bezel, the gap from it, and apart from each other
   const GPoint display_center = GPoint(PBL_DISPLAY_WIDTH / 2, MID_Y);
