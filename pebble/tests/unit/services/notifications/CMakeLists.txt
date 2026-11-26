@@ -20,6 +20,7 @@ pebble_unit_test(test_notification_sync
   SOURCES
     pebble/src/services/notifications/notification_sync.c
     tests/unit/support/fakes/fake_rtc.c
+  DEFINES CONFIG_NOTIFICATION_MIRROR=1
 )
 
 pebble_unit_test(test_ancs_notifications

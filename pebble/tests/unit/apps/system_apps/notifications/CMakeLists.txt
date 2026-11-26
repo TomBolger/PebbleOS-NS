@@ -10,6 +10,14 @@ pebble_unit_test(test_notifications_shade
 pebble_unit_test(test_notifications_clear
   SOURCES
     pebble/src/apps/system/notifications_clear.c
+  DEFINES CONFIG_NOTIFICATION_MIRROR=1
+  OVERRIDES nimble_ble
+)
+
+pebble_unit_test(test_notifications_clear_stock
+  SOURCE test_notifications_clear.c
+  SOURCES
+    pebble/src/apps/system/notifications_clear.c
   OVERRIDES nimble_ble
 )
 
