@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <pbl_test.h>
+#include <pebble/applib/ui/animation_interpolate.h>
 #include <pebble/applib/ui/animation_private.h>
 #include <pebble/applib/ui/layer.h>
 #include <pebble/applib/ui/property_animation.h>
@@ -14,6 +15,9 @@
 #include <pebble/services/timeline/swap_layer.h>
 
 // Stubs
+InterpolateInt64Function animation_private_current_interpolate_override(void) {
+  return nullptr;
+}
 ///////////////////////////////////////////////////////////
 
 GContext *graphics_context_get_current_context(void) {
@@ -31,11 +35,27 @@ void *applib_malloc(size_t bytes) {
 void applib_free(void *ptr) {
 }
 
+// The last timer registered, fired by the tests
+static void (*s_timer_callback)(void *);
+static void *s_timer_data;
+static uint32_t s_timer_ms;
+
 uintptr_t evented_timer_register(uint32_t timeout_ms, bool repeating, void (*callback)(void *),
                                  void *data) {
+  s_timer_callback = callback;
+  s_timer_data = data;
+  s_timer_ms = timeout_ms;
   return 1;
 }
 void evented_timer_cancel(uintptr_t timer) {
+  s_timer_callback = nullptr;
+}
+
+static void prv_fire_timer(void) {
+  void (*callback)(void *) = s_timer_callback;
+  s_timer_callback = nullptr;
+  pbl_test_assert(callback);
+  callback(s_timer_data);
 }
 
 void window_schedule_render(Window *window) {
@@ -151,9 +171,13 @@ int16_t notification_layout_get_banner_icon_top_round(int16_t below_rest) {
 
 extern void fake_animation_cleanup(void);
 extern void fake_animation_complete(Animation *animation);
+extern void fake_animation_update(Animation *animation, AnimationProgress progress);
 
 //! The swap layer's static scroll, called for a button press.
 void prv_attempt_scroll(SwapLayer *swap_layer, ScrollDirection direction);
+//! The swap layer's raw button handlers.
+void prv_raw_down_handler(ClickRecognizerRef recognizer, void *context);
+void prv_raw_up_handler(ClickRecognizerRef recognizer, void *context);
 
 // A list of layouts of the given heights, shown from s_index.
 static int16_t s_heights[MAX_LAYOUTS];
@@ -175,6 +199,24 @@ static LayoutLayer *prv_get_layout(SwapLayer *swap_layer, int8_t rel_position, v
 
 GSize layout_get_size(GContext *ctx, LayoutLayer *layout) {
   return layout->layer.frame.size;
+}
+
+// Whether the layouts lay their content out by how far they are scrolled, and where they last
+// were asked to lay it out, and to show it
+static bool s_snaps;
+static int16_t s_prepared;
+static int16_t s_shown;
+
+bool layout_set_scroll(LayoutLayer *layout, int16_t offset, bool show) {
+  if (!s_snaps) {
+    return false;
+  }
+  if (show) {
+    s_shown = offset;
+  } else {
+    s_prepared = offset;
+  }
+  return true;
 }
 
 static void prv_layout_did_appear(SwapLayer *swap_layer, LayoutLayer *layout, int8_t rel_change,
@@ -221,6 +263,10 @@ static void prv_press(ScrollDirection direction) {
 ///////////////////////////////////////////////////////////
 
 PBL_TEST_SETUP(swap_layer) {
+  s_snaps = false;
+  s_prepared = -1;
+  s_shown = -1;
+  s_timer_callback = nullptr;
   s_num_frame_animations = 0;
   s_count = 0;
   s_index = 0;
@@ -264,6 +310,100 @@ PBL_TEST(swap_layer, scrolls_to_the_end_then_swaps) {
   prv_press(ScrollDirectionDown);
   pbl_test_assert_eq(s_index, 1);
   pbl_test_assert_eq(prv_offset(), 0);
+}
+
+// Content laid out by how far it is scrolled moves in Moook steps.
+
+static AnimationProgress prv_progress_of_frame(int frame, int num_frames) {
+  return (AnimationProgress)((ANIMATION_NORMALIZED_MAX * frame) / num_frames);
+}
+
+PBL_TEST(swap_layer, snap_step_cuts_over_once) {
+  s_snaps = true;
+  prv_load(1, (int16_t[]){600});
+  prv_attempt_scroll(&s_swap_layer, ScrollDirectionDown);
+  Animation *step = s_swap_layer.animation;
+  const int16_t target = s_swap_layer.scroll_target;
+  pbl_test_assert(target > 0);
+  // Laid out for where it will rest as it starts, shown as it was
+  pbl_test_assert_eq(s_prepared, target);
+  pbl_test_assert_eq(s_shown, -1);
+  pbl_test_assert_eq(animation_get_duration(step, false, false), interpolate_moook_duration());
+
+  // The lead-in moves it as it is
+  const int num_frames = 7;
+  fake_animation_update(step, prv_progress_of_frame(2, num_frames));
+  pbl_test_assert(prv_offset() > 0 && prv_offset() < target);
+  pbl_test_assert_eq(s_shown, -1);
+  // Then it cuts over to its new layout, overshooting, and settles there
+  fake_animation_update(step, prv_progress_of_frame(3, num_frames));
+  pbl_test_assert_eq(s_shown, target);
+  pbl_test_assert(prv_offset() > target);
+  fake_animation_complete(step);
+  pbl_test_assert_eq(prv_offset(), target);
+  pbl_test_assert_eq(s_shown, target);
+}
+
+PBL_TEST(swap_layer, snap_press_mid_step_carries_on) {
+  s_snaps = true;
+  prv_load(1, (int16_t[]){800});
+  prv_press(ScrollDirectionDown);
+  const int16_t first = prv_offset();
+  prv_attempt_scroll(&s_swap_layer, ScrollDirectionDown);
+  Animation *step = s_swap_layer.animation;
+  const int16_t second = s_swap_layer.scroll_target;
+  pbl_test_assert(second > first);
+  fake_animation_update(step, prv_progress_of_frame(1, 7));
+  // A press during the lead-in heads on from where it is to a step past where it was heading
+  const int16_t where = prv_offset();
+  prv_attempt_scroll(&s_swap_layer, ScrollDirectionDown);
+  pbl_test_assert_eq(s_swap_layer.scroll_from, where);
+  pbl_test_assert(s_swap_layer.scroll_target > second);
+  const int16_t third = s_swap_layer.scroll_target;
+  pbl_test_assert_eq(s_prepared, third);
+  fake_animation_complete(s_swap_layer.animation);
+  pbl_test_assert_eq(prv_offset(), third);
+  pbl_test_assert_eq(s_shown, third);
+}
+
+PBL_TEST(swap_layer, snap_hold_steps_to_the_end) {
+  s_snaps = true;
+  prv_load(1, (int16_t[]){600});
+  const int16_t end = 600 - FRAME_H;
+  prv_raw_down_handler(nullptr, &s_swap_layer);
+  // A press only repeats once held well past its own step
+  pbl_test_assert(s_timer_ms > interpolate_moook_duration());
+  fake_animation_complete(s_swap_layer.animation);
+  const int16_t first = prv_offset();
+  prv_fire_timer();
+  // Held, it steps on a press at a time, each step starting as the last one lands
+  int steps = 0;
+  int16_t prev = first;
+  while (s_swap_layer.scrolling && steps < 20) {
+    pbl_test_assert(s_swap_layer.scroll_target > prev);
+    pbl_test_assert(s_swap_layer.scroll_target - prev <= 48);
+    prev = s_swap_layer.scroll_target;
+    fake_animation_complete(s_swap_layer.animation);
+    steps++;
+  }
+  pbl_test_assert_eq(prv_offset(), end);
+  pbl_test_assert(steps > 1);
+  prv_raw_up_handler(nullptr, &s_swap_layer);
+}
+
+PBL_TEST(swap_layer, snap_release_lets_the_step_land) {
+  s_snaps = true;
+  prv_load(1, (int16_t[]){600});
+  prv_raw_down_handler(nullptr, &s_swap_layer);
+  fake_animation_complete(s_swap_layer.animation);
+  prv_fire_timer();
+  const int16_t target = s_swap_layer.scroll_target;
+  prv_raw_up_handler(nullptr, &s_swap_layer);
+  // Released mid-step: that step lands, and nothing follows it
+  pbl_test_assert(s_swap_layer.scrolling);
+  fake_animation_complete(s_swap_layer.animation);
+  pbl_test_assert_eq(prv_offset(), target);
+  pbl_test_assert(!s_swap_layer.scrolling);
 }
 
 // Round only: the banners.

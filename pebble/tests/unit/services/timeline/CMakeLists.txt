@@ -148,6 +148,7 @@ pebble_unit_test(test_swap_layer_touch
 pebble_unit_test(test_swap_layer
   MODULES gtypes
   SOURCES
+    pebble/src/applib/ui/animation_interpolate.c
     pebble/src/applib/ui/layer.c
     pebble/src/services/timeline/swap_layer.c
     pebble/tests/unit/support/fakes/fake_animation.c
