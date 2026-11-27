@@ -165,22 +165,26 @@ PBL_TEST(health_orbit_layout, days_without_bubbles_are_out_of_sight) {
 }
 
 PBL_TEST(health_orbit_layout, swap_keeps_each_set_out_of_sight_of_the_other) {
-  // Before the swap the days in reach are round the back, and after it the sections, whichever
-  // section is on the notch
-  for (int16_t offset = -HEALTH_ORBIT_DAY_REACH; offset <= HEALTH_ORBIT_DAY_REACH; offset++) {
-    pbl_test_assert(
-        prv_bubble_out_of_sight(offset + HEALTH_ORBIT_SWAP, HEALTH_ORBIT_SELECTED_RADIUS));
+  // Whichever section is on the notch, and however many are below it
+  for (int below = 0; below < HEALTH_ORBIT_NUM_SECTIONS; below++) {
+    const int16_t swap = health_orbit_swap(below);
+    // Before the swap the days in reach are round the back
+    for (int16_t offset = -HEALTH_ORBIT_DAY_REACH; offset <= HEALTH_ORBIT_DAY_REACH; offset++) {
+      pbl_test_assert(prv_bubble_out_of_sight(offset + swap, HEALTH_ORBIT_SELECTED_RADIUS));
+    }
+    // and after it the sections, those above as well as those below
+    const int above = HEALTH_ORBIT_NUM_SECTIONS - 1 - below;
+    for (int16_t offset = -above * HEALTH_ORBIT_STEP; offset <= below * HEALTH_ORBIT_STEP;
+         offset++) {
+      pbl_test_assert(prv_bubble_out_of_sight(offset - swap, HEALTH_ORBIT_SELECTED_RADIUS));
+    }
+    // On the way, the days in reach a step after the last section, as the sections are apart,
+    // once there are sections below to follow
+    if (below > 0) {
+      pbl_test_assert_eq(swap - HEALTH_ORBIT_DAY_REACH - below * HEALTH_ORBIT_STEP,
+                         HEALTH_ORBIT_STEP);
+    }
   }
-  const int16_t sections_span = (HEALTH_ORBIT_NUM_SECTIONS - 1) * HEALTH_ORBIT_STEP;
-  for (int16_t offset = -sections_span; offset <= sections_span; offset++) {
-    pbl_test_assert(
-        prv_bubble_out_of_sight(offset - HEALTH_ORBIT_SWAP, HEALTH_ORBIT_SELECTED_RADIUS));
-  }
-  // On the way from Today, the days in reach a step after the last section below it, as the
-  // sections are apart
-  const int16_t below_today =
-      (HEALTH_ORBIT_NUM_SECTIONS - 1 - HEALTH_ORBIT_TODAY_INDEX) * HEALTH_ORBIT_STEP;
-  pbl_test_assert_eq(HEALTH_ORBIT_SWAP - HEALTH_ORBIT_DAY_REACH - below_today, HEALTH_ORBIT_STEP);
 }
 
 PBL_TEST(health_orbit_layout, sidebar_reach) {
