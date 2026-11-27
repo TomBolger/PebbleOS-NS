@@ -337,6 +337,17 @@ bool activity_algorithm_get_minute_heart_rate(uint8_t *heart_rate_bpm, uint32_t 
                                               time_t utc_start);
 
 /**
+ * @brief Get the steps of each minute in a time range, reading the minute data once.
+ *
+ * @param[out] steps Array of @p num_minutes step counts, one per minute from @p utc_start, 0 for
+ * minutes without data.
+ * @param num_minutes Number of minutes to fill in.
+ * @param utc_start UTC time of the first minute, rounded down to the minute.
+ * @return true on success.
+ */
+bool activity_algorithm_get_minute_steps(uint8_t *steps, uint32_t num_minutes, time_t utc_start);
+
+/**
  * @brief Get information on the minute file.
  *
  * @param compact_first If true, compact the file first.
