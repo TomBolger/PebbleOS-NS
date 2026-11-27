@@ -17,6 +17,7 @@ set(sources
   layout_layer.c
   layout_node.c
   notification_layout.c
+  notification_text.c
   peek.c
   reminders.c
   sports_layout.c

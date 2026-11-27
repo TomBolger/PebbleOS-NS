@@ -389,6 +389,7 @@ pebble_unit_test(test_notification_window
     pebble/src/services/timeline/layout_layer.c
     pebble/src/services/timeline/layout_node.c
     pebble/src/services/timeline/notification_layout.c
+    pebble/src/services/timeline/notification_text.c
     pebble/src/services/timeline/notification_text_block.c
     pebble/src/services/notifications/notification_style.c
     pebble/src/services/timeline/swap_layer.c
