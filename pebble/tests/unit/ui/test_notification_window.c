@@ -522,7 +522,7 @@ PBL_TEST(notification_window, long_body) {
 }
 
 PBL_TEST(notification_window, text_block) {
-#if NOTIFICATION_TEXT_BLOCK
+#if PBL_ROUND
   GContext *ctx = fake_graphics_context_get_context();
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   const int16_t anchor_top = 67;

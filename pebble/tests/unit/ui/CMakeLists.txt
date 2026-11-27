@@ -405,7 +405,6 @@ pebble_unit_test(test_notification_window
     pebble/src/services/clock/time.c
   PLATFORMS emery gabbro flint
   DEFINES USE_DISPLAY_PERIMETER_ON_FONT_LAYOUT=1 CONFIG_NOTIFICATION_IMAGE_RECENTS=0
-    CONFIG_NOTIFICATION_TEXT_BLOCK=1
   TEST_IMAGES
 )
 
