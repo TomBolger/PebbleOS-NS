@@ -67,7 +67,7 @@ typedef struct HealthDayData {
   //! The day's walks and runs, in its steps, as far as the watch has its minutes, none for a day
   //! before the week
   HealthSpans walks;
-  //! The night's deep sleep, in minutes of its sleep, if the watch still has its sessions
+  //! The night's deep sleep, in minutes of its sleep, if the watch kept when it came
   HealthSpans deep_sleep_spans;
 } HealthDayData;
 
@@ -218,10 +218,16 @@ void health_data_read_week_walks(HealthData *health_data);
 //! @return The day's walks and runs, nullptr if not read
 const HealthSpans *health_data_walks_get(HealthData *health_data, int days_ago);
 
-//! Get the deep sleep of the night of health_data_sleep_get()'s first entry
+//! Reads when the deep sleep of the nights before last night came, once a day
 //! @param health_data A pointer to the health data to use
-//! @return Its deep sleep in minutes of its sleep, none if the watch no longer has its sessions
-const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data);
+void health_data_read_past_deep_sleep(HealthData *health_data);
+
+//! Get the deep sleep of a night of health_data_sleep_get()
+//! @param health_data A pointer to the health data to use
+//! @param days_ago How many days before today the night ended
+//! @return Its deep sleep in minutes of its sleep, none if the watch did not keep when it came,
+//! nullptr past the history or for a night before last night not yet read
+const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago);
 
 //! Read the workout going on from the workout service, or else the walk, run or open workout the
 //! watch has detected and is still going on
@@ -292,13 +298,6 @@ void health_data_spans_add(HealthSpans *spans, int32_t from, int32_t to);
 void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, int32_t day_steps,
                             HealthSpans *walks_out);
 
-//! Finds the deep sleep in a night's sessions, in minutes of its sleep
-//! @param sessions The night's sessions, its sleep and deep sleep
-//! @param num_sessions Number of \a sessions
-//! @param[out] deep_out Each deep sleep, from the minutes slept before it to those by its end
-void health_data_find_deep_sleep(const ActivitySession *sessions, uint32_t num_sessions,
-                                 HealthSpans *deep_out);
-
 //! Health data model, defined once the types it holds are
 struct HealthData {
   //!< Current step / activity info
@@ -340,7 +339,8 @@ struct HealthData {
   uint8_t walks_read;                       //!< Bit per day of those read
   time_t walks_midnight;                    //!< Today's midnight when they were read
   int32_t walks_steps;                      //!< Today's steps when its walks were read
-  HealthSpans deep_sleep_spans;             //!< Deep sleep of last night
+  HealthSpans deep_sleep_spans[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep of the nights of sleep_data
+  time_t deep_sleep_midnight; //!< Today's midnight when the nights before last were read
 #endif
 
   int32_t hr_zone1_minutes;
