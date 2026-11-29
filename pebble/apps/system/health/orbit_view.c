@@ -781,8 +781,7 @@ static void prv_draw_day_bubble(GContext *ctx, HealthOrbitView *view, int day, G
     return;
   }
   struct pbl_tm local_tm;
-  // A night is the one of the evening it starts, as the week has it
-  health_orbit_day_time((view->section == HealthOrbitSectionSleep) ? day + 1 : day, &local_tm);
+  health_orbit_section_day_time(view->section, day, &local_tm);
   // A shrinking bubble shrinks its letters' view with it
   const GDrawState state =
       health_orbit_clip(ctx, GRect(center.x - radius, center.y - radius, 2 * radius, 2 * radius));

@@ -73,10 +73,11 @@ typedef struct HealthOrbitWeek {
   int best;
 } HealthOrbitWeek;
 
-//! The weekday \a days_ago days before today, as "Mon"
-static void prv_format_weekday(char *buffer, size_t size, int days_ago) {
+//! The weekday the section names the day \a days_ago days before today by, as "Mon"
+static void prv_format_weekday(char *buffer, size_t size, HealthOrbitSection section,
+                               int days_ago) {
   struct pbl_tm local_tm;
-  health_orbit_day_time(days_ago, &local_tm);
+  health_orbit_section_day_time(section, days_ago, &local_tm);
   pbl_strftime_r(buffer, size, "%a", &local_tm);
 }
 
@@ -102,8 +103,7 @@ static void prv_load_week(HealthOrbitSection section, HealthData *health_data,
               sleep ? pbl_i18n_get("Last night", i18n_owner) : pbl_i18n_get("Today", i18n_owner),
               sizeof(day->label) - 1);
     } else {
-      // A night is the one of the evening it starts
-      prv_format_weekday(day->label, sizeof(day->label), sleep ? i + 1 : i);
+      prv_format_weekday(day->label, sizeof(day->label), section, i);
     }
     if (day->value <= 0) {
       strncpy(day->value_text, EN_DASH, sizeof(day->value_text));

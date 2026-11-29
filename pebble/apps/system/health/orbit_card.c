@@ -368,10 +368,10 @@ static void prv_draw_ring(GContext *ctx, GSize display, const OrbitRing *ring, u
   }
 }
 
-//! The date \a days_ago days before today, as "WED 25 NOV"
-static void prv_format_date(char *buffer, size_t size, int days_ago) {
+//! The date the section names the day \a days_ago days before today by, as "WED 25 NOV"
+static void prv_format_date(char *buffer, size_t size, HealthOrbitSection section, int days_ago) {
   struct pbl_tm local_tm;
-  health_orbit_day_time(days_ago, &local_tm);
+  health_orbit_section_day_time(section, days_ago, &local_tm);
   char weekday[8];
   char month[8];
   pbl_strftime_r(weekday, sizeof(weekday), "%a", &local_tm);
@@ -397,7 +397,7 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
 
   char title[24];
   if (day->days_ago) {
-    prv_format_date(title, sizeof(title), day->days_ago);
+    prv_format_date(title, sizeof(title), card->section, day->days_ago);
   } else {
     /// The title of the Steps card of the round Health app
     strncpy(title, pbl_i18n_get("STEPS TODAY", i18n_owner), sizeof(title) - 1);
@@ -486,7 +486,7 @@ static void prv_draw_today(GContext *ctx, GSize display, const HealthOrbitCard *
   const HealthDayData *day = prv_get_day(card, health_data, &today);
 
   char date[24];
-  prv_format_date(date, sizeof(date), day->days_ago);
+  prv_format_date(date, sizeof(date), card->section, day->days_ago);
   health_orbit_draw_text(ctx, date, &health_orbit_font_gothic_14_bold, GColorLightGray,
                          health_orbit_middle_x(display, inner, middle + TODAY_DATE_Y),
                          middle + TODAY_DATE_Y + dy);
@@ -610,9 +610,8 @@ static void prv_draw_sleep(GContext *ctx, GSize display, const HealthOrbitCard *
 
   char title[24];
   if (day->days_ago) {
-    // A night is the one of the evening it starts, as the week has it
     char date[24];
-    prv_format_date(date, sizeof(date), day->days_ago + 1);
+    prv_format_date(date, sizeof(date), card->section, day->days_ago);
     /// The title of the Sleep card of a night before last night, as "NIGHT OF TUE 24 NOV"
     snprintf(title, sizeof(title), pbl_i18n_get("NIGHT OF %s", i18n_owner), date);
   } else {
@@ -932,6 +931,11 @@ GColor health_orbit_section_color(HealthOrbitSection section) {
 
 GColor health_orbit_section_bg_color(HealthOrbitSection section) {
   return (section == HealthOrbitSectionSleep) ? GColorOxfordBlue : GColorBlack;
+}
+
+void health_orbit_section_day_time(HealthOrbitSection section, int days_ago,
+                                   struct pbl_tm *tm_out) {
+  health_orbit_day_time((section == HealthOrbitSectionSleep) ? days_ago + 1 : days_ago, tm_out);
 }
 
 int health_orbit_card_get_num_bubbles(const HealthOrbitCard *card) {

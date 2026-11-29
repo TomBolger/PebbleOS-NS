@@ -82,6 +82,11 @@ GColor health_orbit_section_color(HealthOrbitSection section);
 //! Background color of a section's card
 GColor health_orbit_section_bg_color(HealthOrbitSection section);
 
+//! The local time of the day a section names the day \a days_ago days before today by, for its
+//! date and weekday: the day itself, or for Sleep, whose days are the nights that ended on them,
+//! the evening the night started
+void health_orbit_section_day_time(HealthOrbitSection section, int days_ago, struct pbl_tm *tm_out);
+
 //! A section's card at rest, or filled with the data of \a day if not nullptr
 void health_orbit_card_init(HealthOrbitCard *card, HealthOrbitSection section,
                             const HealthDayData *day);
