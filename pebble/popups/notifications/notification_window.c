@@ -2012,7 +2012,9 @@ void app_notification_window_add_new_notification_by_id(Uuid *id) {
     return;
   }
 
-  bool should_focus = (app_window_stack_get_top_window() == &data->window);
+  // Not while an action menu is up, a menu window or the round menu over the card
+  const bool should_focus =
+      (app_window_stack_get_top_window() == &data->window) && !prv_action_menu_is_open(data);
   notification_window_add_notification_by_id(id);
   if (should_focus) {
     const bool animated = true;

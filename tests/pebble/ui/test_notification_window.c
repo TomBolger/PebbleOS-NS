@@ -850,3 +850,18 @@ void test_notification_window__round_menu_waiting_keeps_window(void) {
   notifications_presented_list_deinit(nullptr, nullptr);
 #endif
 }
+
+// A notification arriving while the round menu is open waits under it, as under a menu window.
+void test_notification_window__round_menu_keeps_card(void) {
+#if PBL_ROUND
+  Uuid id = {1}, newer = {2};
+  prv_open_history_with_round_menu(&id);
+
+  app_notification_window_add_new_notification_by_id(&newer);
+  cl_assert(uuid_equal(notifications_presented_list_current(), &id));
+  cl_assert(uuid_equal(notifications_presented_list_first(), &newer));
+
+  s_notification_window_data.action_menu = nullptr;
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
+}
