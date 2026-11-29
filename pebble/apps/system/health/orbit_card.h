@@ -34,8 +34,7 @@ typedef enum HealthOrbitSection {
 //! How a card is drawn
 typedef struct HealthOrbitCard {
   HealthOrbitSection section;
-  //! The day whose overview the card is in place of the section's own, as the Today card has
-  //! today's, or nullptr
+  //! The day whose data the card shows in place of today's, or nullptr for today
   const HealthDayData *day;
   //! How far down its numbers and bubbles are moved from where they rest
   int16_t offset_y;
@@ -83,7 +82,7 @@ GColor health_orbit_section_color(HealthOrbitSection section);
 //! Background color of a section's card
 GColor health_orbit_section_bg_color(HealthOrbitSection section);
 
-//! A section's card at rest, or the overview of \a day in its place if not nullptr
+//! A section's card at rest, or filled with the data of \a day if not nullptr
 void health_orbit_card_init(HealthOrbitCard *card, HealthOrbitSection section,
                             const HealthDayData *day);
 
