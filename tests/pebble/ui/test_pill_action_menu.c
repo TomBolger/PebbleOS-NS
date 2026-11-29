@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <applib/dark_mode_service.h>
 #include <applib/graphics/gdraw_command_image.h>
 #include <applib/graphics/graphics_private.h>
 #include <applib/graphics/text.h>
@@ -20,6 +21,8 @@
 #include <applib/ui/shadows.h>
 #include <applib/ui/vibes.h>
 #include <applib/ui/window_private.h>
+#include <applib/ui/window_stack.h>
+#include <applib/ui/window_stack_private.h>
 #include <clar.h>
 #include <shell/prefs.h>
 #include <stubs_compiled_with_legacy2_sdk.h>
@@ -134,11 +137,117 @@ void window_set_click_context(ButtonId button_id, void *context) {
 void window_set_fullscreen(Window *window, bool enabled) {
 }
 void window_set_window_handlers(Window *window, const WindowHandlers *handlers) {
+  window->window_handlers = *handlers;
 }
 
-// Animations never run: the action menu opens and closes at once
+// Animations never run: the action menu opens and closes at once, unless a window transition
+// plays the motion, which the tests end by hand
 bool animation_schedule(Animation *animation) {
   return false;
+}
+
+bool animation_set_handlers(Animation *animation, AnimationHandlers handlers, void *context) {
+  ((AnimationPrivate *)animation)->handlers = handlers;
+  ((AnimationPrivate *)animation)->context = context;
+  return true;
+}
+
+// The app's window stack, for an action menu in a window of its own
+/////////////////////
+
+static WindowStack s_stack;
+static Window *s_top_window;
+static Window *s_pushed_window;
+static const WindowTransitionImplementation *s_pop_transition;
+static int s_num_renders;
+
+Window *window_stack_get_top_window(WindowStack *window_stack) {
+  return s_pushed_window ?: s_top_window;
+}
+
+bool window_stack_contains_window(WindowStack *window_stack, Window *window) {
+  return window && (window == s_pushed_window);
+}
+
+void window_stack_push_with_transition(WindowStack *window_stack, Window *window,
+                                       const WindowTransitionImplementation *push_transition,
+                                       const WindowTransitionImplementation *pop_transition) {
+  window->parent_window_stack = window_stack;
+  s_pushed_window = window;
+  s_pop_transition = pop_transition;
+  s_stack.transition_context = (WindowTransitioningContext){
+    .window_from = s_top_window,
+    .window_to = window,
+    .implementation = push_transition,
+  };
+  s_stack.transition_context.animation =
+      push_transition->create_animation(&s_stack.transition_context);
+}
+
+static const WindowTransitionImplementation *s_removed_with;
+
+bool window_stack_remove_with_transition(Window *window,
+                                         const WindowTransitionImplementation *transition) {
+  s_pushed_window = nullptr;
+  s_removed_with = transition;
+  s_stack.transition_context = (WindowTransitioningContext){
+    .window_from = window,
+    .window_to = s_top_window,
+    .implementation = transition,
+  };
+  if (transition->create_animation) {
+    s_stack.transition_context.animation =
+        transition->create_animation(&s_stack.transition_context);
+  }
+  return true;
+}
+
+const WindowTransitionImplementation g_window_transition_none_implementation = {};
+
+void window_render(Window *window, GContext *ctx) {
+  s_num_renders++;
+}
+
+static int s_num_appears;
+
+void window_transition_context_appear(WindowTransitioningContext *context) {
+  s_num_appears++;
+}
+
+//! The window moved away from leaves, which unloads the menu's own
+void window_transition_context_disappear(WindowTransitioningContext *context) {
+  Window *window = context->window_from;
+  context->window_from = nullptr;
+  if (window && (window != s_top_window) && window->window_handlers.unload) {
+    window->window_handlers.unload(window);
+  }
+}
+
+//! Plays the transition running on the stack to its end, as the window stack would
+static void prv_finish_transition(void) {
+  Animation *animation = s_stack.transition_context.animation;
+  if (!animation) {
+    // None: the windows swap at once
+    window_transition_context_disappear(&s_stack.transition_context);
+    return;
+  }
+  AnimationPrivate *private = (AnimationPrivate *)animation;
+  private->implementation->setup(animation);
+  private->implementation->update(animation, ANIMATION_NORMALIZED_MAX);
+  private->handlers.stopped(animation, true, private->context);
+  animation_destroy(animation);
+}
+
+bool animation_set_implementation(Animation *animation,
+                                  const AnimationImplementation *implementation) {
+  ((AnimationPrivate *)animation)->implementation = implementation;
+  return true;
+}
+
+static bool s_dark_mode;
+
+bool dark_mode_service_peek(void) {
+  return s_dark_mode;
 }
 
 // The window the menu is on, and the clicks its click config provider subscribes
@@ -155,18 +264,20 @@ typedef struct {
 } Subscription;
 
 static Subscription s_clicks[NUM_BUTTONS];
+// The window clicks go to: the menu's, or the action menu's own
+static Window *s_click_window;
 
 static void prv_load_click_config(void) {
   memset(s_clicks, 0, sizeof(s_clicks));
-  if (s_window.click_config_provider) {
-    s_window.click_config_provider(s_window.click_config_context);
+  if (s_click_window->click_config_provider) {
+    s_click_window->click_config_provider(s_click_window->click_config_context);
   }
 }
 
 static void prv_click(ButtonId button) {
   prv_load_click_config();
   cl_assert(s_clicks[button].handler);
-  s_clicks[button].handler(nullptr, s_window.click_config_context);
+  s_clicks[button].handler(nullptr, s_click_window->click_config_context);
 }
 
 void window_set_click_config_provider_with_context(Window *window, ClickConfigProvider provider,
@@ -182,7 +293,7 @@ void window_set_click_config_provider(Window *window, ClickConfigProvider provid
 void window_single_click_subscribe(ButtonId button_id, ClickHandler handler) {
   s_clicks[button_id] = (Subscription){.handler = handler};
   if (button_id == BUTTON_ID_BACK) {
-    s_window.overrides_back_button = true;
+    s_click_window->overrides_back_button = true;
   }
 }
 
@@ -235,19 +346,32 @@ static const ActionMenuItem *s_selections[MAX_EVENTS];
 static int s_num_selections;
 static int s_num_did_close;
 static const ActionMenuItem *s_performed;
+static const ActionMenuItem *s_closed_with;
 
 static void prv_selection_changed(const ActionMenuItem *item, void *context) {
   cl_assert(s_num_selections < MAX_EVENTS);
   s_selections[s_num_selections++] = item;
 }
 
+static ActionMenu *prv_push(void);
+
+static ActionMenuConfig s_config;
+// The menu to open from did_close, as apps chain menus
+static ActionMenuLevel *s_next_root;
+
 static void prv_did_close(ActionMenu *action_menu, const ActionMenuItem *item, void *context) {
   s_num_did_close++;
+  s_closed_with = item;
+  // An action is performed before the menu closes with it
+  cl_assert(!item || (item == s_performed));
+  if (s_next_root) {
+    s_config.root_level = s_next_root;
+    s_next_root = nullptr;
+    cl_assert(prv_push());
+  }
 }
 
 static void prv_perform(ActionMenu *action_menu, const ActionMenuItem *item, void *context) {
-  // Before the menu says it closes with it
-  cl_assert_equal_i(s_num_did_close, 0);
   s_performed = item;
 }
 
@@ -261,8 +385,6 @@ static ActionMenuLevel *prv_create_level(uint16_t num_items) {
   level->num_items = num_items;
   return level;
 }
-
-static ActionMenuConfig s_config;
 
 // MenuLayer callbacks: one row, selected
 /////////////////////
@@ -280,6 +402,18 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell
 
 void test_pill_action_menu__initialize(void) {
   s_window = (Window){};
+  s_click_window = &s_window;
+  s_stack = (WindowStack){};
+  s_top_window = nullptr;
+  s_pushed_window = nullptr;
+  s_pop_transition = nullptr;
+  s_removed_with = nullptr;
+  s_num_renders = 0;
+  s_num_appears = 0;
+  s_dark_mode = false;
+  s_performed = nullptr;
+  s_closed_with = nullptr;
+  s_next_root = nullptr;
   layer_init(&s_window.layer, &GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
   menu_layer_init(&s_menu_layer, &GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
   menu_layer_set_callbacks(&s_menu_layer, nullptr,
@@ -295,7 +429,6 @@ void test_pill_action_menu__initialize(void) {
 
   s_num_selections = 0;
   s_num_did_close = 0;
-  s_performed = nullptr;
   s_num_measures = 0;
   s_num_vibes = 0;
   shell_prefs_set_menu_scroll_vibe_behavior(MenuScrollNoVibe);
@@ -495,4 +628,91 @@ void test_pill_action_menu__a_level_of_short_items_is_a_grid(void) {
   cl_assert(s_performed == &emoji->items[4]);
   cl_assert_equal_i(s_num_did_close, 1);
   free(emoji);
+}
+
+// An action menu in a window of its own
+/////////////////////
+
+//! Pushes the menu over \a top_window
+static ActionMenu *prv_push_over(Window *top_window) {
+  s_top_window = top_window;
+  ActionMenu *action_menu = pill_action_menu_push(&s_stack, &s_config);
+  if (s_pushed_window) {
+    // Its clicks are its window's
+    s_click_window = s_pushed_window;
+  }
+  return action_menu;
+}
+
+static ActionMenu *prv_push(void) {
+  return prv_push_over(&s_window);
+}
+
+void test_pill_action_menu__opens_in_a_window_of_its_own(void) {
+  const ClickConfigProvider provider = s_window.click_config_provider;
+  ActionMenu *action_menu = prv_push();
+  cl_assert(action_menu && action_menu_is_hosted(action_menu));
+  // Its window comes in over the one on top as the menu opens, and both are drawn as it moves
+  cl_assert(s_pushed_window && (s_pushed_window != &s_window));
+  s_stack.transition_context.implementation->render(&s_stack.transition_context, nullptr);
+  cl_assert_equal_i(s_num_renders, 2);
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_appears, 1);
+  // The window under is back where it was, and keeps its clicks
+  cl_assert_equal_i(s_window.layer.frame.origin.x, 0);
+  cl_assert(s_window.click_config_provider == provider);
+
+  prv_click(BUTTON_ID_DOWN);
+  prv_click(BUTTON_ID_SELECT);
+  cl_assert(s_performed == &s_root->items[1]);
+  // Closing takes its window off the stack as the opening played backwards, and the menu ends
+  // as the window goes, telling the app what was performed
+  cl_assert(s_removed_with == s_pop_transition);
+  cl_assert_equal_i(s_num_did_close, 0);
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_did_close, 1);
+  cl_assert(s_closed_with == &s_root->items[1]);
+  cl_assert_equal_i(s_window.layer.frame.origin.x, 0);
+}
+
+void test_pill_action_menu__another_can_open_from_did_close(void) {
+  cl_assert(prv_push());
+  prv_finish_transition();
+  s_next_root = s_sub;
+  prv_click(BUTTON_ID_SELECT);
+  // The first ends as its window goes, and the second comes in over the same window
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_did_close, 1);
+  cl_assert(s_closed_with == &s_root->items[0]);
+  cl_assert(s_pushed_window);
+  cl_assert(s_stack.transition_context.window_from == &s_window);
+  prv_finish_transition();
+  prv_click(BUTTON_ID_SELECT);
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_did_close, 2);
+  cl_assert(s_closed_with == &s_sub->items[0]);
+}
+
+void test_pill_action_menu__closes_at_once_without_animation(void) {
+  ActionMenu *action_menu = prv_push();
+  prv_finish_transition();
+  action_menu_close(action_menu, false /* animated */);
+  cl_assert(s_removed_with == &g_window_transition_none_implementation);
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_did_close, 1);
+}
+
+void test_pill_action_menu__ends_with_its_window(void) {
+  cl_assert(prv_push());
+  prv_finish_transition();
+  // Taken off the stack from elsewhere, e.g. as the app exits
+  s_pushed_window->window_handlers.unload(s_pushed_window);
+  cl_assert_equal_i(s_num_did_close, 1);
+  cl_assert(!s_closed_with);
+}
+
+void test_pill_action_menu__needs_a_window_to_open_over(void) {
+  cl_assert(!prv_push_over(nullptr));
+  cl_assert(!s_pushed_window);
+  cl_assert_equal_i(s_num_did_close, 0);
 }
