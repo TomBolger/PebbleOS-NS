@@ -78,7 +78,7 @@
 //! Levels shown as a grid have this many items to a row, as the ActionMenu draws them on round
 #define GRID_COLUMNS 3
 
-#define MAX_DEPTH 4
+#define MAX_DEPTH 8
 
 typedef struct PillActionMenu {
   ActionMenu *action_menu;
