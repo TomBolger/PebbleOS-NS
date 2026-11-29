@@ -30,3 +30,9 @@ pbl_clar_test(test_notifications_shade_storage_stock
     pebble/apps/system/notifications_shade_storage.c
   OVERRIDES dummy_board applib_malloc
 )
+
+pbl_clar_test(test_notifications_banner
+  SOURCES
+    pebble/apps/system/notifications_banner.c
+  OVERRIDES dummy_board
+)
