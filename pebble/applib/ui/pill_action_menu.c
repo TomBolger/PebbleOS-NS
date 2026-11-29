@@ -26,6 +26,7 @@
 #include <applib/ui/window_private.h>
 #include <applib/ui/window_stack.h>
 #include <applib/ui/window_stack_private.h>
+#include <kernel/ui/kernel_ui.h>
 #include <shell/prefs_syscalls.h>
 
 #ifdef CONFIG_TOUCH
@@ -78,7 +79,7 @@
 //! Levels shown as a grid have this many items to a row, as the ActionMenu draws them on round
 #define GRID_COLUMNS 3
 
-#define MAX_DEPTH 4
+#define MAX_DEPTH 8
 
 typedef struct PillActionMenu {
   ActionMenu *action_menu;
@@ -1244,6 +1245,13 @@ ActionMenu *pill_action_menu_open_from_banner(const PillActionMenuBannerConfig *
 ActionMenu *pill_action_menu_push(WindowStack *window_stack, ActionMenuConfig *menu_config) {
   // It opens over the window on top, and its window must go on the stack
   if (!window_stack_get_top_window(window_stack) || window_stack->lock_push) {
+    return nullptr;
+  }
+  // It is laid out for the display: an app built for a smaller one, e.g. 180 px Chalk, draws to a
+  // framebuffer that size
+  const GSize framebuffer =
+      graphics_context_get_framebuffer_size(graphics_context_get_current_context());
+  if ((framebuffer.w != PBL_DISPLAY_WIDTH) || (framebuffer.h != PBL_DISPLAY_HEIGHT)) {
     return nullptr;
   }
   // The rows follow the system theme, the circle and highlight take the menu's colours where
