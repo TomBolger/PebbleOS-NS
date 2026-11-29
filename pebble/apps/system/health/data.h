@@ -65,7 +65,7 @@ typedef struct HealthDayData {
   //! The day's walks and runs, in its steps, as far as the watch has its minutes, none for a day
   //! before the week
   HealthSpans walks;
-  //! The night's deep sleep, in minutes of its sleep, if the watch still has its sessions
+  //! The night's deep sleep, in minutes of its sleep, if the watch kept when it came
   HealthSpans deep_sleep_spans;
 } HealthDayData;
 
@@ -220,10 +220,12 @@ void health_data_read_week_walks(HealthData *health_data);
 //! @return The day's walks and runs, nullptr if not read
 const HealthSpans *health_data_walks_get(HealthData *health_data, int days_ago);
 
-//! Get the deep sleep of the night of health_data_sleep_get()'s first entry
+//! Get the deep sleep of a night of health_data_sleep_get()
 //! @param health_data A pointer to the health data to use
-//! @return Its deep sleep in minutes of its sleep, none if the watch no longer has its sessions
-const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data);
+//! @param days_ago How many days before today the night ended
+//! @return Its deep sleep in minutes of its sleep, none if the watch did not keep when it came,
+//! nullptr past the history
+const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago);
 
 //! Read the workout going on from the workout service, or else the walk, run or open workout the
 //! watch has detected and is still going on

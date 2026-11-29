@@ -50,7 +50,7 @@ static const HealthOrbitWeekStyle s_sleep_style = {
   .track = GColorDukeBlue,
   .fill = GColorCobaltBlue,
   .recent_fill = GColorBlueMoon,
-  // Only last night's row, on its recent fill, has the times of its deep sleep: a step deeper
+  // The deep sleep a step deeper than the fills
   .span = GColorBlue,
   .header_label = GColorBabyBlueEyes,
 };
@@ -90,9 +90,8 @@ static void prv_load_week(HealthOrbitSection section, HealthData *health_data,
   for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
     HealthOrbitWeekDay *day = &week->days[i];
     day->value = PBL_MAX(values[i], 0);
-    // Only last night still has the times of its deep sleep
     if (sleep) {
-      day->spans = (i == 0) ? health_data_deep_sleep_spans_get(health_data) : nullptr;
+      day->spans = health_data_deep_sleep_spans_get(health_data, i);
       day->span_unit = PBL_SEC_PER_MIN;
     } else {
       day->spans = health_data_walks_get(health_data, i);
