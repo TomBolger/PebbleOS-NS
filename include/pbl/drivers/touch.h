@@ -8,6 +8,7 @@
 
 #include <pbl/device.h>
 #include <pbl/kernel/mutex.h>
+#include <pbl/kernel/work.h>
 
 /**
  * @defgroup drivers_touch Touchscreen
@@ -82,6 +83,11 @@ struct pbl_touch_state {
   uint16_t users;
   /** Last sample reported. */
   struct pbl_touch_sample last;
+  /** @cond INTERNAL_HIDDEN */
+  struct pbl_workq *irq_q;
+  uint64_t irq_ticks;
+  bool irq_pending;
+  /** @endcond */
 };
 
 /** @brief Touchscreen. */
@@ -190,6 +196,17 @@ void pbl_touch_lock(const struct pbl_touch *touch);
  * @param touch Touchscreen.
  */
 void pbl_touch_unlock(const struct pbl_touch *touch);
+
+/**
+ * @brief Note an interrupt whose read the driver queues on a work queue.
+ *
+ * Called by the driver from its ISR before it submits the read. The class times the interrupt to
+ * the next report, and when that takes long, logs what the queue ran meanwhile.
+ *
+ * @param touch Touchscreen.
+ * @param q Work queue of the read.
+ */
+void pbl_touch_irq(const struct pbl_touch *touch, struct pbl_workq *q);
 
 /**
  * @brief Report a sample.

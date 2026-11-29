@@ -5,6 +5,8 @@
 
 #include <pbl/drivers/touch.h>
 #include <pbl/input/input.h>
+#include <pbl/kernel/time.h>
+#include <pbl/kernel/work.h>
 
 #include <clar.h>
 
@@ -23,6 +25,42 @@ static void prv_record(const struct pbl_input_event *evt, void *user_data) {
 }
 
 PBL_INPUT_CALLBACK_DEFINE(prv_record, nullptr);
+
+// Time and the work queue's watch, faked: a tick is a millisecond
+static uint64_t s_now;
+static struct pbl_workq s_q;
+static int s_watch_starts;
+static int s_watch_gets;
+static void *s_watch_fn;
+
+uint64_t pbl_uptime_ticks(void) {
+  return s_now;
+}
+
+pbl_tick_t pbl_ms_to_ticks(uint32_t ms) {
+  return ms;
+}
+
+uint32_t pbl_ticks_to_ms(pbl_tick_t ticks) {
+  return (uint32_t)ticks;
+}
+
+void pbl_workq_watch_start(struct pbl_workq *q) {
+  cl_assert(q == &s_q);
+  s_watch_starts++;
+}
+
+void pbl_workq_watch_get(struct pbl_workq *q, void **fn, uint64_t *ticks) {
+  cl_assert(q == &s_q);
+  s_watch_gets++;
+  *fn = s_watch_fn;
+  *ticks = 900U;
+}
+
+extern uint32_t s_irq_count;
+extern uint32_t s_read_count;
+extern uint32_t s_late_read_count;
+extern uint32_t s_read_latency_max_ms;
 
 static int prv_init(const struct pbl_touch *touch) {
   return s_init_ret;
@@ -69,6 +107,14 @@ void test_touch_class__initialize(void) {
   s_enable_count = 0;
   s_disable_count = 0;
   s_num_events = 0;
+  s_now = 1000U;
+  s_watch_starts = 0;
+  s_watch_gets = 0;
+  s_watch_fn = (void *)prv_record;
+  s_irq_count = 0U;
+  s_read_count = 0U;
+  s_late_read_count = 0U;
+  s_read_latency_max_ms = 0U;
   cl_assert_equal_i(pbl_device_init(&s_plain.dev), 0);
   cl_assert_equal_i(pbl_device_init(&s_inverted.dev), 0);
   cl_assert_equal_i(pbl_device_init(&s_swapped.dev), 0);
@@ -170,4 +216,49 @@ void test_touch_class__disable_lifts_last_sample(void) {
 
   pbl_touch_get_last(&s_plain, &sample);
   cl_assert_equal_b(sample.down, false);
+}
+
+void test_touch_class__read_times_its_interrupt(void) {
+  pbl_touch_irq(&s_plain, &s_q);
+  s_now += 20U;
+  // Interrupts before the read are coalesced into it
+  pbl_touch_irq(&s_plain, &s_q);
+  s_now += 20U;
+  pbl_touch_report(&s_plain, true, 10U, 10U);
+  cl_assert_equal_i(s_irq_count, 2);
+  cl_assert_equal_i(s_read_count, 1);
+  cl_assert_equal_i(s_late_read_count, 0);
+  cl_assert_equal_i(s_read_latency_max_ms, 40);
+  // The queue was watched for the read, and the watch stopped with it
+  cl_assert_equal_i(s_watch_starts, 1);
+  cl_assert_equal_i(s_watch_gets, 1);
+}
+
+void test_touch_class__late_read_counts(void) {
+  pbl_touch_irq(&s_plain, &s_q);
+  s_now += 1300U;
+  pbl_touch_report(&s_plain, true, 10U, 10U);
+  cl_assert_equal_i(s_late_read_count, 1);
+  cl_assert_equal_i(s_read_latency_max_ms, 1300);
+
+  // A read with no interrupt of its own is counted, not timed
+  s_num_events = 0;
+  pbl_touch_report(&s_plain, false, 10U, 10U);
+  cl_assert_equal_i(s_read_count, 2);
+  cl_assert_equal_i(s_late_read_count, 1);
+}
+
+void test_touch_class__power_cycle_forgets_the_interrupt(void) {
+  // An interrupt whose read never comes, as the touchscreen powers down, must not time the next
+  // read after power up from it
+  cl_assert_equal_i(pbl_touch_enable(&s_plain), 0);
+  pbl_touch_irq(&s_plain, &s_q);
+  cl_assert_equal_i(pbl_touch_disable(&s_plain), 0);
+  cl_assert_equal_i(s_watch_gets, 1);
+  s_now += 5000U;
+  cl_assert_equal_i(pbl_touch_enable(&s_plain), 0);
+  pbl_touch_report(&s_plain, true, 10U, 10U);
+  cl_assert_equal_i(s_late_read_count, 0);
+  cl_assert_equal_i(s_read_latency_max_ms, 0);
+  cl_assert_equal_i(pbl_touch_disable(&s_plain), 0);
 }

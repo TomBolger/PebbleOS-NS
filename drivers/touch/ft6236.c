@@ -126,6 +126,7 @@ static void prv_work(struct pbl_work *work) {
 static void prv_irq_handler(void *arg) {
   const struct pbl_ft6236 *ft = arg;
 
+  pbl_touch_irq(&ft->touch, &pbl_sys_workq);
   pbl_work_submit_boosted(&pbl_sys_workq, &ft->state->work);
 }
 
