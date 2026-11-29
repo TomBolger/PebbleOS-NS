@@ -436,6 +436,7 @@ pbl_clar_test(test_touch
   SOURCES
     pebble/services/touch/touch.c
     tests/fakes/fake_events.c
+    tests/fakes/fake_rtc.c
 )
 
 pbl_clar_test(test_touch_session

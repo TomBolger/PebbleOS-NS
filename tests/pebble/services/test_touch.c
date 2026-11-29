@@ -6,6 +6,7 @@
 
 #include <pbl/drivers/touch.h>
 #include <pbl/kernel/malloc.h>
+#include <pbl/kernel/types.h>
 #include <pbl/services/event_service.h>
 #include <pbl/services/touch/touch.h>
 #include <pbl/services/touch/touch_event.h>
@@ -14,6 +15,7 @@
 #include <applib/platform.h>
 #include <clar.h>
 #include <fake_events.h>
+#include <fake_rtc.h>
 #include <kernel/event_loop.h>
 #include <kernel/events.h>
 #include <kernel/pebble_tasks.h>
@@ -75,8 +77,16 @@ int pbl_touch_disable(const struct pbl_touch *touch) {
 }
 
 // setup and teardown
+extern uint32_t s_events_in_flight;
+extern uint32_t s_events_delivered;
+extern uint32_t s_event_latency_max_ms;
+
 void test_touch__initialize(void) {
   fake_event_init();
+  fake_rtc_init(1000, 0);
+  s_events_in_flight = 0;
+  s_events_delivered = 0;
+  s_event_latency_max_ms = 0;
   s_add_subscriber_cb = nullptr;
   s_remove_subscriber_cb = nullptr;
   s_touch_sensor_enable_count = 0;
@@ -615,4 +625,21 @@ void test_touch__event_abi_unchanged(void) {
   cl_assert_equal_i(offsetof(TouchEvent, x), 2);
   cl_assert_equal_i(offsetof(TouchEvent, y), 4);
   cl_assert(sizeof(TouchEvent) <= 9);
+}
+
+void test_touch__delivery_times_the_wait_for_kernel_main(void) {
+  touch_handle_update(TouchState_FingerDown, 10, 10);
+  touch_handle_update(TouchState_FingerUp, 10, 10);
+  cl_assert_equal_i(s_events_in_flight, 2);
+
+  fake_rtc_increment_ticks(pbl_ms_to_ticks(500));
+  touch_event_delivered();
+  touch_event_delivered();
+  cl_assert_equal_i(s_events_in_flight, 0);
+  cl_assert_equal_i(s_events_delivered, 2);
+  cl_assert(s_event_latency_max_ms >= 499);
+
+  // A delivery with nothing in flight (an event put before the counters started) is ignored
+  touch_event_delivered();
+  cl_assert_equal_i(s_events_delivered, 2);
 }

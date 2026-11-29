@@ -175,6 +175,13 @@ void touch_reset(void);
  */
 void touch_release_active(void);
 
+/**
+ * @brief Note that KernelMain handles a touch event, timing how long it waited for it.
+ *
+ * Logs a warning, at most every 30 s, when an event waited 300 ms or more. KernelMain only.
+ */
+void touch_event_delivered(void);
+
 /** @brief Outcome of the session gate decision made on a Touchdown. */
 typedef struct TouchWakeGateResult {
   /**
