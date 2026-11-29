@@ -1046,6 +1046,14 @@ static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
 //! From the week, the orbit swaps the section's bubble for the days' as the banner nears the right
 #define DAYS_FROM_WEEK_DELAY FRAMES(5)
 
+//! Held, Up and Down step on at 150 a minute, as quickly as each step can be followed
+#define STEP_REPEAT_MS 400
+
+//! As a card slides in, its rings sweep in and its bubbles pop one after another, all of it done
+//! before Up or Down held steps on
+#define CARD_SWEEP_DELAY  FRAMES(2)
+#define CARD_BUBBLE_DELAY FRAMES(3)
+
 //! A ring sweeps in with a Moook curve in degrees, overshooting by 12
 static const int32_t s_sweep_in[] = {0, PBL_DEG_TO_TRIGANGLE(4), PBL_DEG_TO_TRIGANGLE(30)};
 static const int32_t s_sweep_out[] = {
@@ -1323,13 +1331,13 @@ static void prv_add_card_slide(HealthOrbitView *view, Transition *transition,
       health_orbit_card_get_sweeps(&view->card, view->health_data, sweeps, nullptr);
   for (int i = 0; i < num_new_rings; i++) {
     view->card.sweep[i] = 0;
-    prv_add_uint32(transition, &view->card.sweep[i], sweeps[i], FRAMES(3),
+    prv_add_uint32(transition, &view->card.sweep[i], sweeps[i], CARD_SWEEP_DELAY,
                    interpolate_moook_custom_duration(&s_sweep), prv_sweep_curve);
   }
   for (int i = 0; i < health_orbit_card_get_num_bubbles(&view->card); i++) {
     view->card.bubble_radius[i] = 0;
     prv_add_int16(transition, &view->card.bubble_radius[i], HEALTH_ORBIT_CARD_BUBBLE_RADIUS,
-                  FRAMES(5 + i), interpolate_moook_duration(), prv_moook_curve);
+                  CARD_BUBBLE_DELAY + FRAMES(i), interpolate_moook_duration(), prv_moook_curve);
   }
 }
 
@@ -1899,14 +1907,18 @@ static void prv_cancel_end(HealthOrbitView *view) {
   prv_roll_status(view, prv_workout_status(health_data_workout_get(view->health_data)));
 }
 
-//! Up or Down on the kinds of workout moves the selection; on the workout, Down, by the End bubble,
-//! asks whether to end it, paused or not, and Up or Down takes that back
-static void prv_workout_up_down(HealthOrbitView *view, bool down) {
+//! Up or Down on the kinds of workout moves the selection, on as it is held; on the workout, Down,
+//! by the End bubble, asks whether to end it, paused or not, and Up or Down takes that back, once
+//! however long it is held
+static void prv_workout_up_down(HealthOrbitView *view, bool down, bool repeating) {
   if (view->workout.countdown > 0) {
     return;
   }
   if (view->list == HealthOrbitListWorkoutKinds) {
     prv_move_selection(view, down);
+    return;
+  }
+  if (repeating) {
     return;
   }
   const HealthOrbitWorkoutStatus status = view->workout.status;
@@ -1953,9 +1965,11 @@ static void prv_show_workout(HealthOrbitView *view, bool end) {
   prv_rest(view);
 }
 
-static void prv_up_down(HealthOrbitView *view, bool down) {
+//! Up or Down, pressed or held: held, it steps on as pressed again, stopping where a press would
+//! leave the app
+static void prv_step(HealthOrbitView *view, bool down, bool repeating) {
   if (view->week && view->section == HealthOrbitSectionWorkout) {
-    prv_workout_up_down(view, down);
+    prv_workout_up_down(view, down, repeating);
     return;
   }
   if (view->week) {
@@ -1972,7 +1986,7 @@ static void prv_up_down(HealthOrbitView *view, bool down) {
       case HealthOrbitLaunchQuickUp:
       case HealthOrbitLaunchQuickDown:
         // Past Today, the way the app came in, it leaves; past Workout it stops
-        if (down == (view->launch == HealthOrbitLaunchQuickUp)) {
+        if (!repeating && down == (view->launch == HealthOrbitLaunchQuickUp)) {
           app_window_stack_pop_all(true);
         }
         return;
@@ -1986,7 +2000,8 @@ static void prv_up_down(HealthOrbitView *view, bool down) {
 }
 
 static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *context) {
-  prv_up_down(context, click_recognizer_get_button_id(recognizer) == BUTTON_ID_DOWN);
+  prv_step(context, click_recognizer_get_button_id(recognizer) == BUTTON_ID_DOWN,
+           click_recognizer_is_repeating(recognizer));
 }
 
 static void prv_select_click_handler(ClickRecognizerRef recognizer, void *context) {
@@ -2023,8 +2038,9 @@ static void prv_back_click_handler(ClickRecognizerRef recognizer, void *context)
 }
 
 static void prv_click_config_provider(void *context) {
-  window_single_click_subscribe(BUTTON_ID_UP, prv_up_down_click_handler);
-  window_single_click_subscribe(BUTTON_ID_DOWN, prv_up_down_click_handler);
+  window_single_repeating_click_subscribe(BUTTON_ID_UP, STEP_REPEAT_MS, prv_up_down_click_handler);
+  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, STEP_REPEAT_MS,
+                                          prv_up_down_click_handler);
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_select_click_handler);
   window_single_click_subscribe(BUTTON_ID_BACK, prv_back_click_handler);
 }
