@@ -811,6 +811,7 @@ static void prv_app_render_ready(PebbleEvent *e, void *context) {
   event_service_client_unsubscribe(&ctx->event_info);
   pbl_free(ctx);
 }
+
 //! Where a timeline returns to after an app it opened from a pin closes
 static TimelineArgs s_return_args;
 
