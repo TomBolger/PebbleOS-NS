@@ -39,7 +39,6 @@
 //! with the section's icon in its color, the others black with their icon in their color
 #define NEIGHBOUR_BUBBLE_RADIUS 12
 #define SELECTED_ICON_SIZE      21
-#define NEIGHBOUR_ICON_SIZE     13
 
 //! The kinds of workout's icons, on the rows to start one
 #define KIND_ICON_SIZE 28
@@ -74,16 +73,12 @@ static const HealthOrbitSection s_orbit_order[HealthOrbitLaunchCount][HealthOrbi
                                   HealthOrbitSectionSleep, HealthOrbitSectionWorkout},
 };
 
-typedef struct HealthOrbitIcon {
-  GDrawCommandImage *selected;
-  GDrawCommandImage *neighbour;
-} HealthOrbitIcon;
-
 struct HealthOrbitView {
   Window window;
   Layer layer;
   HealthData *health_data;
-  HealthOrbitIcon icons[HealthOrbitSectionCount];
+  //! The section's icon on the selected bubble, or nullptr if it has none
+  GDrawCommandImage *icons[HealthOrbitSectionCount];
   GDrawCommandImage *crown;
   //! Section of the card shown, or coming in; with the days, the section they were opened from
   HealthOrbitSection section;
@@ -220,8 +215,6 @@ static uint32_t prv_icon_resource(HealthOrbitSection section) {
   return RESOURCE_ID_INVALID;
 }
 
-//! The section's icon, as big as \a size: its lines in the section's color on a selected bubble,
-//! all of it in that color on a neighbour's
 //! A resource's image in RAM, to recolor and scale: a system resource may be read in place from
 //! flash, which cannot be written
 static GDrawCommandImage *prv_create_editable_image(uint32_t resource) {
@@ -245,7 +238,8 @@ static void prv_scale_to_fit(GDrawCommandImage *icon, int16_t size) {
                                         (bounds.h * size + longest / 2) / longest));
 }
 
-static GDrawCommandImage *prv_create_icon(HealthOrbitSection section, int16_t size, bool selected) {
+//! The section's icon, as big as \a size: its lines in the section's color, for a selected bubble
+static GDrawCommandImage *prv_create_icon(HealthOrbitSection section, int16_t size) {
   const uint32_t resource = prv_icon_resource(section);
   if (resource == RESOURCE_ID_INVALID) {
     return nullptr;
@@ -257,9 +251,6 @@ static GDrawCommandImage *prv_create_icon(HealthOrbitSection section, int16_t si
   GDrawCommandList *list = gdraw_command_image_get_command_list(icon);
   const GColor color = health_orbit_section_color(section);
   gdraw_command_list_replace_color(list, GColorBlack, color);
-  if (!selected) {
-    gdraw_command_list_replace_color(list, GColorWhite, color);
-  }
   gdraw_command_image_scale(icon, GSize(size, size));
   return icon;
 }
@@ -643,6 +634,82 @@ static void prv_draw_small_moon_icon(GContext *ctx, GPoint center, int16_t radiu
   }
 }
 
+//! Squared distance from \a p to the segment \a a to \a b, in sixteenths
+static int32_t prv_segment_distance_squared(GPoint p, GPoint a, GPoint b) {
+  const int32_t abx = b.x - a.x;
+  const int32_t aby = b.y - a.y;
+  const int32_t length_squared = abx * abx + aby * aby;
+  int32_t along = (p.x - a.x) * abx + (p.y - a.y) * aby;
+  along = PBL_CLAMP(along, 0, length_squared);
+  // The nearest point of the segment, in the segment's own length
+  const int32_t nearest_x =
+      length_squared ? (a.x * 16 + abx * 16 * along / length_squared) : a.x * 16;
+  const int32_t nearest_y =
+      length_squared ? (a.y * 16 + aby * 16 * along / length_squared) : a.y * 16;
+  const int32_t dx = p.x * 16 - nearest_x;
+  const int32_t dy = p.y * 16 - nearest_y;
+  return dx * dx + dy * dy;
+}
+
+//! The Steps icon on a neighbour's bubble \a radius big: the shoe's outline, as thick as the
+//! stopwatch's ring, with its sole's line across the bottom when a gap of the same thickness
+//! fits between it and the outline above it. Each pixel within half the thickness of the
+//! outline is filled, so its lines are as thick as that all round.
+static void prv_draw_small_shoe_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
+  // The Steps icon's shoe in tenths of its units, its outline running along the middle of its
+  // line
+  static const GPoint shoe[] = {
+    {10, 18}, {10, 142}, {234, 142}, {229, 102}, {169, 68}, {153, 63}, {100, 13}, {64, 45},
+  };
+  const int16_t thickness = PBL_MAX(radius / 6, 2);
+  const int32_t width = (radius * 7) / 6;
+  const int num_points = PBL_ARRAY_SIZE(shoe);
+  GPoint points[PBL_ARRAY_SIZE(shoe)];
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(shoe); i++) {
+    const int32_t x = (shoe[i].x - 122) * width;
+    const int32_t y = (shoe[i].y - 78) * width;
+    points[i] = GPoint(center.x + (x + ((x < 0) ? -112 : 112)) / 224,
+                       center.y + (y + ((y < 0) ? -112 : 112)) / 224);
+  }
+  // The sole's line, a gap above the bottom and a gap below the outline above it, as far as the
+  // shoe's upper
+  const int16_t line_y = points[1].y - 2 * thickness;
+  const bool sole = (line_y - points[0].y >= 2 * thickness);
+  // The outline's segments, then the sole's
+  GPoint segments[PBL_ARRAY_SIZE(shoe) + 1][2];
+  for (int i = 0; i < num_points; i++) {
+    segments[i][0] = points[i];
+    segments[i][1] = points[(i + 1) % num_points];
+  }
+  int num_segments = num_points;
+  if (sole) {
+    const GPoint toe = points[3];
+    const GPoint arch = points[4];
+    const int16_t end_x =
+        arch.x + (toe.x - arch.x) * (line_y - arch.y) / PBL_MAX(toe.y - arch.y, 1);
+    segments[num_segments][0] = GPoint(points[0].x, line_y);
+    segments[num_segments][1] = GPoint(end_x, line_y);
+    num_segments++;
+  }
+  graphics_context_set_stroke_color(ctx, color);
+  // Doubled, a pixel's middle is on a whole number and half the thickness is the thickness
+  const int32_t reach = thickness * 16;
+  for (int16_t y = center.y - radius; y <= center.y + radius; y++) {
+    for (int16_t x = center.x - radius; x <= center.x + radius; x++) {
+      const GPoint middle = GPoint(2 * x + 1, 2 * y + 1);
+      for (int i = 0; i < num_segments; i++) {
+        const int32_t distance =
+            prv_segment_distance_squared(middle, GPoint(2 * segments[i][0].x, 2 * segments[i][0].y),
+                                         GPoint(2 * segments[i][1].x, 2 * segments[i][1].y));
+        if (distance <= reach * reach) {
+          graphics_draw_pixel(ctx, GPoint(x, y));
+          break;
+        }
+      }
+    }
+  }
+}
+
 //! The Workout icon on a bubble \a radius big: a stopwatch, a ring with its button on top and its
 //! hand. The Workout app's own icon is the Steps shoe, and its run shoe is a blur this small.
 static void prv_draw_stopwatch_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
@@ -681,6 +748,10 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
     }
     return;
   }
+  if (section == HealthOrbitSectionSteps && !selected) {
+    prv_draw_small_shoe_icon(ctx, center, radius, color);
+    return;
+  }
   if (section == HealthOrbitSectionSleep && !selected) {
     prv_draw_small_moon_icon(ctx, center, radius, color);
     return;
@@ -689,8 +760,7 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
     prv_draw_stopwatch_icon(ctx, center, radius, color);
     return;
   }
-  GDrawCommandImage *icon =
-      selected ? view->icons[section].selected : view->icons[section].neighbour;
+  GDrawCommandImage *icon = view->icons[section];
   if (!icon) {
     return;
   }
@@ -1922,10 +1992,7 @@ HealthOrbitView *health_orbit_view_create(HealthData *health_data) {
     .neighbour_radius = NEIGHBOUR_BUBBLE_RADIUS,
   };
   for (int i = 0; i < HealthOrbitSectionCount; i++) {
-    view->icons[i] = (HealthOrbitIcon){
-      .selected = prv_create_icon(i, SELECTED_ICON_SIZE, true),
-      .neighbour = prv_create_icon(i, NEIGHBOUR_ICON_SIZE, false),
-    };
+    view->icons[i] = prv_create_icon(i, SELECTED_ICON_SIZE);
   }
 
   for (int i = 0; i < HEALTH_WORKOUT_NUM_KINDS; i++) {
@@ -1972,8 +2039,7 @@ void health_orbit_view_destroy(HealthOrbitView *view) {
   }
   gdraw_command_image_destroy(view->run_icon);
   for (int i = 0; i < HealthOrbitSectionCount; i++) {
-    gdraw_command_image_destroy(view->icons[i].selected);
-    gdraw_command_image_destroy(view->icons[i].neighbour);
+    gdraw_command_image_destroy(view->icons[i]);
   }
   gdraw_command_image_destroy(view->crown);
   layer_deinit(&view->layer);
