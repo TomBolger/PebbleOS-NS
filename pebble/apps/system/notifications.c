@@ -711,8 +711,8 @@ static int16_t prv_banner_cap_height(int16_t height) {
       &system_theme_get_style_for_size(system_theme_get_content_size())->launcher;
   const int16_t row_h = menu_round_row_height(PBL_DISPLAY_HEIGHT, style->focused_cell_height,
                                               style->unfocused_cell_height, 0 /* subtitle_h */);
-  const int16_t cap = menu_round_end_space(PBL_DISPLAY_HEIGHT, row_h, row_h) -
-                      (2 * MENU_ROUND_PILL_INSET_Y);
+  const int16_t cap =
+      menu_round_end_space(PBL_DISPLAY_HEIGHT, row_h, row_h) - (2 * MENU_ROUND_PILL_INSET_Y);
   return PBL_MIN(cap, height);
 }
 
