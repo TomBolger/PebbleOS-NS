@@ -915,8 +915,9 @@ static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) 
   };
 }
 
-//! The kinds of workout's selection eases out from the row it leaves to the row it lands on
-#define MENU_SELECTION_MS 350
+//! The kinds of workout's selection eases out from the row it leaves to the row it lands on, as
+//! quickly as the round pill menus glide to their selection
+#define MENU_SELECTION_MS 150
 
 //! \a from, as far towards \a to as an ease out curve is \a elapsed of \a duration along
 static GRect prv_ease_out_frame(GRect from, GRect to, int32_t elapsed, int32_t duration) {

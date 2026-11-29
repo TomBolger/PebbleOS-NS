@@ -1477,7 +1477,7 @@ void test_health_orbit_view__render_workout_kinds_moving_down(void) {
   for (int16_t elapsed = 0; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
     prv_render_kinds_moving(0, 1, elapsed);
   }
-  prv_render_kinds_moving(0, 1, 125);
+  prv_render_kinds_moving(0, 1, 50);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
@@ -1489,7 +1489,7 @@ void test_health_orbit_view__render_workout_kinds_moving_up(void) {
   for (int16_t elapsed = 0; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
     prv_render_kinds_moving(1, 0, elapsed);
   }
-  prv_render_kinds_moving(1, 0, 125);
+  prv_render_kinds_moving(1, 0, 50);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
