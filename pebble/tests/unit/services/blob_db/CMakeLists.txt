@@ -152,3 +152,10 @@ pebble_unit_test(test_health_db
     pebble/tests/unit/support/fakes/fake_settings.c
     pebble/src/services/blob_db/health_db.c
 )
+
+pebble_unit_test(test_settings_blob_db
+  MODULES settings
+  SOURCES
+    pebble/src/services/blob_db/settings_blob_db.c
+    pebble/src/services/notifications/alerts_preferences.c
+)
