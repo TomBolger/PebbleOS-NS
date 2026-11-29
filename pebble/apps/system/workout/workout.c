@@ -294,8 +294,9 @@ const PebbleProcessMd *workout_app_get_info(void) {
               {0xfe, 0xf8, 0x2c, 0x82, 0x71, 0x76, 0x4e, 0x22, 0x88, 0xde, 0x35, 0xa3, 0xfc, 0x18,
                0xd4, 0x3f},
 #if PBL_ROUND
-          // Its own launcher entry is gone: Health's Workout section has it
-          .visibility = ProcessVisibilityHidden,
+          // Its own launcher entry is gone, Health's Workout section has it, but a quick launch
+          // can still be set to it
+          .visibility = ProcessVisibilityQuickLaunch,
 #endif
         },
     .name = pbl_i18n_noop("Workout"),
