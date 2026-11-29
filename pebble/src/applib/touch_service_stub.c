@@ -10,9 +10,10 @@ void touch_service_state_init(TouchServiceState *state) {
   memset(state, 0, sizeof(*state));
 }
 
-void touch_service_set_system_handler(TouchServiceHandler handler, void *context) {
+bool touch_service_set_system_handler(TouchServiceHandler handler, void *context) {
   (void)handler;
   (void)context;
+  return false;
 }
 
 void touch_service_subscribe(TouchServiceHandler handler, void *context) {
