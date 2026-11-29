@@ -391,6 +391,7 @@ pbl_clar_test(test_health_orbit_view
     pebble/apps/system/health/orbit_workout.c
     pebble/apps/system/timeline/animations.c
     pebble/apps/system/timeline/list_layout.c
+    pebble/services/activity/activity_calculators.c
     pebble/services/activity/health_util.c
     pebble/shell/system_theme_style.c
     subsys/logging/hexdump.c
