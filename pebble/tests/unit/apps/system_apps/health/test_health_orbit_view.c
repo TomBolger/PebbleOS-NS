@@ -47,6 +47,13 @@ void app_window_stack_pop_all(const bool animated) {
   s_num_pops++;
 }
 
+//! How many times the workouts were opened, as the Workout app notes it
+static int s_workout_opens;
+
+void workout_utils_note_app_opened(void) {
+  s_workout_opens++;
+}
+
 bool clock_is_24h_style(void) {
   return false;
 }
@@ -339,6 +346,7 @@ PBL_TEST_SETUP(health_orbit_view) {
   s_launch_button = BUTTON_ID_BACK;
   s_quick_launch_action = APP_QUICK_LAUNCH_ACTION_NONE;
   s_num_pops = 0;
+  s_workout_opens = 0;
   s_workout = (typeof(s_workout)){};
   s_num_sessions = 0;
   s_minute_steps_reads = 0;
@@ -2149,4 +2157,33 @@ PBL_TEST(health_orbit_view, held_up_and_down_step_at_150_a_minute) {
   pbl_test_assert_eq(s_view->section, HealthOrbitSectionToday);
   prv_step(s_view, false /* down */, false /* repeating */);
   pbl_test_assert_eq(s_num_pops, 1);
+}
+
+PBL_TEST(health_orbit_view, workout_section_opens_as_the_workout_app) {
+  // Each way into the Workout section is the Workout app opening: its first use tip the first
+  // time, and the phone told it was opened
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
+  pbl_test_assert_eq(s_workout_opens, 0);
+  // Down through Steps and Sleep, then round to Workout
+  for (int i = 0; i < 2; i++) {
+    prv_up_down(s_view, true /* down */);
+    prv_rest(s_view);
+  }
+  pbl_test_assert_eq(s_workout_opens, 0);
+  prv_up_down(s_view, true /* down */);
+  pbl_test_assert_eq(s_view->section, HealthOrbitSectionWorkout);
+  pbl_test_assert_eq(s_workout_opens, 1);
+  prv_rest(s_view);
+  // Not again while it stays there, as its kinds open and close
+  prv_press(prv_select_click_handler, 1);
+  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert_eq(s_workout_opens, 1);
+  health_orbit_view_destroy(s_view);
+  s_view = nullptr;
+  // Opened on the section, as the Workout app opens it
+  s_launch_args = ((HealthLaunchArgs){.card_type = HealthCardType_Workout}).args;
+  s_view = health_orbit_view_create(&s_data);
+  pbl_test_assert_eq(s_view->section, HealthOrbitSectionWorkout);
+  pbl_test_assert_eq(s_workout_opens, 2);
 }
