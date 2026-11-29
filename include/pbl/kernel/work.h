@@ -113,6 +113,10 @@ struct pbl_workq {
   uint32_t boosts;
   pbl_prio_t boost_prio;
   pbl_prio_t unboosted_prio;
+  uint64_t current_start;
+  void *watch_fn;
+  uint64_t watch_ticks;
+  bool watching;
   /** @endcond */
 };
 
@@ -259,6 +263,25 @@ struct pbl_thread *pbl_workq_get_thread(const struct pbl_workq *q);
  * @return true on its thread, false elsewhere, including in an ISR.
  */
 bool pbl_workq_is_current(const struct pbl_workq *q);
+
+/**
+ * @brief Start noting which function of a queue runs longest, for diagnostics.
+ *
+ * For an item that must not wait long, from where it is submitted, to tell what it waited behind:
+ * the function still running when this is called counts in full. Can be called from an ISR.
+ *
+ * @param q Queue.
+ */
+void pbl_workq_watch_start(struct pbl_workq *q);
+
+/**
+ * @brief Get the function that ran longest since pbl_workq_watch_start(), and stop noting.
+ *
+ * @param q Queue.
+ * @param[out] fn The work or call function, NULL if none ran since.
+ * @param[out] ticks How long it ran.
+ */
+void pbl_workq_watch_get(struct pbl_workq *q, void **fn, uint64_t *ticks);
 
 /**
  * @brief Get the function being run, for debugging.
