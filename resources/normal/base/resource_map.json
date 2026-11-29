@@ -6,6 +6,12 @@
       "characterRegex": "[0-9a-fx]"
     },
     {
+      "type": "raw",
+      "name": "KB_WORDS",
+      "file": "../third_party/pebble_keyboard/pebble-keyboard/src/resources/data/kb_words.bin",
+      "config": "CONFIG_PEBBLE_KEYBOARD"
+    },
+    {
       "type": "pdc",
       "name": "BATTERY_ICON_LOW_LARGE",
       "file": "normal/base/images/Pebble_80x80_Low_battery.svg"
