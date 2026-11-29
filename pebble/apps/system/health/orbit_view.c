@@ -835,13 +835,13 @@ static void prv_draw_orbit(GContext *ctx, HealthOrbitView *view, GSize display) 
   graphics_context_set_antialiased(ctx, false);
 }
 
-//! Distance from where a week row leaves the notch to where it rests
 //! Distance between the rows of the list shown, as the selection moves between them
 static int16_t prv_list_pitch(HealthOrbitView *view) {
   return (view->list == HealthOrbitListWorkoutKinds) ? HEALTH_WORKOUT_KIND_ROW_PITCH
                                                      : HEALTH_WEEK_ROW_PITCH;
 }
 
+//! Distance from where a week row leaves the notch to where it rests
 static int32_t prv_row_path_length(HealthOrbitView *view, int index) {
   MenuRoundShape rest;
   health_orbit_list_row(view->layer.bounds.size, view->list, index, &rest);
