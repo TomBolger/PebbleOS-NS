@@ -327,13 +327,8 @@ void health_data_update(HealthData *health_data) {
                       health_data->deep_sleep_data);
   health_data->deep_sleep = health_data->deep_sleep_data[0];
 
-  int32_t sleep_start_history[2];
-  activity_get_metric(ActivityMetricSleepEnterAtSeconds, 2, sleep_start_history);
-  health_data->sleep_start = sleep_start_history[0];
-
-  int32_t sleep_end_history[2];
-  activity_get_metric(ActivityMetricSleepExitAtSeconds, 2, sleep_end_history);
-  health_data->sleep_end = sleep_end_history[0];
+  activity_get_metric(ActivityMetricSleepEnterAtSeconds, 1, &health_data->sleep_start);
+  activity_get_metric(ActivityMetricSleepExitAtSeconds, 1, &health_data->sleep_end);
 
   activity_get_metric_typical(ActivityMetricSleepEnterAtSeconds, local_tm.tm_wday,
                               &health_data->typical_sleep_start);
