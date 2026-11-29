@@ -100,6 +100,10 @@ MenuScrollVibeBehavior PBL_WEAK shell_prefs_get_menu_scroll_vibe_behavior(void) 
 void PBL_WEAK shell_prefs_set_menu_scroll_vibe_behavior(MenuScrollVibeBehavior behavior) {
   s_menu_scroll_vibe_behavior = behavior;
 }
+
+MenuScrollVibeBehavior PBL_WEAK sys_shell_prefs_get_menu_scroll_vibe_behavior(void) {
+  return shell_prefs_get_menu_scroll_vibe_behavior();
+}
 #ifdef CONFIG_ORIENTATION_MANAGER
 static bool s_display_orientation_left = false;
 
