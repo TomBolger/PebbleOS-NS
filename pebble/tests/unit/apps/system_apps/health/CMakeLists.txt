@@ -390,6 +390,7 @@ pebble_unit_test(test_health_orbit_view
     pebble/src/apps/system/health/orbit_workout.c
     pebble/src/apps/system/timeline/animations.c
     pebble/src/apps/system/timeline/list_layout.c
+    pebble/src/services/activity/activity_calculators.c
     pebble/src/services/activity/health_util.c
     pebble/src/shell/system_theme_style.c
     subsys/logging/hexdump.c

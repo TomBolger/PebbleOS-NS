@@ -17,6 +17,7 @@
 
 #include <pebble/applib/app_malloc.h>
 #include <pebble/applib/health_service_private.h>
+#include <pebble/services/activity/activity_calculators.h>
 #include <pebble/services/activity/workout_service.h>
 #include <pebble/services/time.h>
 #include <pebble/syscall/syscall.h>
@@ -516,6 +517,25 @@ static PBL_NOINLINE int32_t prv_metric_on_day(ActivityMetric metric, int days_ag
   return history[days_ago];
 }
 
+//! A day's distance as the watch kept it, or, if that is shorter than its steps can cover at the
+//! shortest stride the activity service measures them with, as the service measures it from the
+//! steps at the pace of the day's active time: a phone's sync of the day can leave it in the wrong
+//! units
+static int32_t prv_distance_on_day(int days_ago, int32_t steps, int32_t active_seconds) {
+  const int32_t kept = prv_metric_on_day(ActivityMetricDistanceMeters, days_ago);
+  if (steps <= 0 || active_seconds <= 0) {
+    return kept;
+  }
+  // The stride shortens with the pace, to its shortest at none
+  const uint32_t shortest_mm = activity_private_compute_distance_mm(steps, UINT32_MAX);
+  if ((int64_t)kept * PBL_MM_PER_M >= shortest_mm) {
+    return kept;
+  }
+  const uint32_t mm =
+      activity_private_compute_distance_mm(steps, (uint32_t)active_seconds * PBL_MSEC_PER_SEC);
+  return PBL_DIV_ROUND_CLOSEST(mm, PBL_MM_PER_M);
+}
+
 //! Reads what a day before today has beyond the history the health data keeps, apart from the
 //! drawing that shows today's, which has it all
 static PBL_NOINLINE void prv_load_past_day(HealthDayData *day) {
@@ -526,8 +546,8 @@ static PBL_NOINLINE void prv_load_past_day(HealthDayData *day) {
     day->sleep_start = prv_metric_on_day(ActivityMetricSleepEnterAtSeconds, day->days_ago);
     day->sleep_end = prv_metric_on_day(ActivityMetricSleepExitAtSeconds, day->days_ago);
   }
-  day->distance_meters = prv_metric_on_day(ActivityMetricDistanceMeters, day->days_ago);
   day->active_seconds = prv_metric_on_day(ActivityMetricActiveSeconds, day->days_ago);
+  day->distance_meters = prv_distance_on_day(day->days_ago, day->steps, day->active_seconds);
 
   const time_t time = prv_day_noon(day->days_ago);
   struct pbl_tm local_tm;
