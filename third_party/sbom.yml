@@ -175,6 +175,7 @@ components:
 
   - name: pebble-keyboard-words
     path: pebble_keyboard/pebble-keyboard/src/resources/data/kb_words.bin
+    type: data
     supplier: Robyn Speer et al.
     description: English word list of the keyboard, built from the wordfreq package, a system resource
     commit: f0419121601635854b89fce1bfdfb4ef42b82ca0
