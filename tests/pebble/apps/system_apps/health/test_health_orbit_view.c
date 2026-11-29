@@ -308,6 +308,7 @@ void test_health_orbit_view__initialize(void) {
 static HealthOrbitView *s_view;
 
 void test_health_orbit_view__cleanup(void) {
+  time_util_update_timezone(&(TimezoneInfo){.tm_zone = "GMT"}, 0, 0);
   if (s_view) {
     health_orbit_view_destroy(s_view);
     s_view = nullptr;
@@ -766,6 +767,25 @@ void test_health_orbit_view__days_swap_turns_as_the_buttons_say(void) {
   cl_assert_equal_i(s_view->orbit_target, 0);
   cl_assert(s_view->leaving_shown);
   cl_assert(s_view->card.offset_y < 0);
+}
+
+void test_health_orbit_view__days_keep_their_dates_after_the_clock_goes_forward(void) {
+  // The clock went forward at 2:00 yesterday, Tuesday. Half an hour into Wednesday, now less a
+  // whole day is still Monday, but yesterday is Tuesday
+  const time_t wednesday = NOW_UTC - HOURS(15, 45);
+  const TimezoneInfo tz_info = {
+    .tm_zone = "GMT",
+    .dst_start = wednesday - PBL_SEC_PER_DAY + HOURS(2, 0),
+    .dst_end = INT32_MAX,
+  };
+  time_util_update_timezone(&tz_info, 0, 0);
+  pbl_realtime_set(wednesday + HOURS(0, 30) - PBL_SEC_PER_HOUR);
+  const int weekdays[] = {PBL_WEDNESDAY, PBL_TUESDAY, PBL_MONDAY};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(weekdays); i++) {
+    struct pbl_tm local_tm;
+    health_orbit_day_time(i, &local_tm);
+    cl_assert_equal_i(local_tm.tm_wday, weekdays[i]);
+  }
 }
 
 void test_health_orbit_view__days_stop_at_the_oldest_day_kept(void) {

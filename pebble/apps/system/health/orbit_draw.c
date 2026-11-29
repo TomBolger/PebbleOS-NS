@@ -114,7 +114,8 @@ void health_orbit_format_time_of_day(char *buffer, size_t size, int32_t seconds)
 }
 
 void health_orbit_day_time(int days_ago, struct pbl_tm *tm_out) {
-  const time_t time = pbl_realtime() - days_ago * PBL_SEC_PER_DAY;
+  // From its noon: now less whole days can be a day off once the clock has changed
+  const time_t time = time_start_of_today() - days_ago * PBL_SEC_PER_DAY + PBL_SEC_PER_DAY / 2;
   pbl_localtime_r(&time, tm_out);
 }
 

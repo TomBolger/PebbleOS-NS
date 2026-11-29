@@ -69,7 +69,7 @@ void health_orbit_format_short_duration(char *buffer, size_t size, int32_t secon
 //! A time of day in seconds from midnight, before midnight if negative, as "11:48 PM"
 void health_orbit_format_time_of_day(char *buffer, size_t size, int32_t seconds);
 
-//! The local time \a days_ago days before now
+//! The local time of noon of the day \a days_ago days before today, for its date and weekday
 void health_orbit_day_time(int days_ago, struct pbl_tm *tm_out);
 
 //! A weekday, 0 for Sunday, in the two letters that fit a bubble, as "Mo"
