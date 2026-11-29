@@ -1,17 +1,22 @@
 /* SPDX-FileCopyrightText: 2024 Google LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <inttypes.h>
+
 #include <pbl/analytics/analytics.h>
 #include <pbl/drivers/touch.h>
 #include <pbl/input/input.h>
 #include <pbl/kernel/assert.h>
+#include <pbl/kernel/irq.h>
 #include <pbl/kernel/mutex.h>
 #include <pbl/kernel/syscall.h>
+#include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/event_service.h>
 #include <pbl/services/touch/touch.h>
 #include <pbl/services/touch/touch_event.h>
 #include <pbl/services/touch/touch_session.h>
+#include <pbl/util/testing.h>
 
 #include <applib/platform.h>
 #include <kernel/event_loop.h>
@@ -250,6 +255,61 @@ void touch_set_system_hold(bool held) {
   pbl_mutex_unlock(&s_touch_mutex);
 }
 
+// A touch event that waits this long for KernelMain is logged; at most once in the interval
+#define LATE_EVENT_MS              300U
+#define LATE_EVENT_LOG_INTERVAL_MS 30000U
+
+// Touch events put and not yet handled by KernelMain, and when the oldest of them was put
+PBL_T_STATIC uint32_t s_events_in_flight;
+static uint64_t s_oldest_event_ticks;
+// Since the last heartbeat
+PBL_T_STATIC uint32_t s_events_delivered;
+PBL_T_STATIC uint32_t s_event_latency_max_ms;
+static uint64_t s_late_event_logged_ticks;
+
+static void prv_note_event_put(void) {
+  pbl_irq_lock();
+  if (s_events_in_flight++ == 0U) {
+    s_oldest_event_ticks = pbl_uptime_ticks();
+  }
+  pbl_irq_unlock();
+}
+
+void touch_event_delivered(void) {
+  const uint64_t now = pbl_uptime_ticks();
+  pbl_irq_lock();
+  if (s_events_in_flight == 0U) {
+    pbl_irq_unlock();
+    return;
+  }
+  const uint32_t latency_ms = pbl_ticks_to_ms(now - s_oldest_event_ticks);
+  const uint32_t queued = --s_events_in_flight;
+  // The next one waits from about now: events are put far apart next to how long one waits
+  s_oldest_event_ticks = now;
+  pbl_irq_unlock();
+
+  s_events_delivered++;
+  if (latency_ms > s_event_latency_max_ms) {
+    s_event_latency_max_ms = latency_ms;
+  }
+  if (latency_ms < LATE_EVENT_MS ||
+      (s_late_event_logged_ticks != 0U &&
+       now - s_late_event_logged_ticks < pbl_ms_to_ticks(LATE_EVENT_LOG_INTERVAL_MS))) {
+    return;
+  }
+  s_late_event_logged_ticks = now;
+  PBL_LOG_WRN("Touch event waited %" PRIu32 " ms for KernelMain, %" PRIu32 " more queued",
+              latency_ms, queued);
+}
+
+static void prv_collect_stats(void) {
+  PBL_ANALYTICS_SET_UNSIGNED(touch_delivered_count, s_events_delivered);
+  PBL_ANALYTICS_SET_UNSIGNED(touch_event_latency_max_ms, s_event_latency_max_ms);
+  s_events_delivered = 0U;
+  s_event_latency_max_ms = 0U;
+}
+PBL_ANALYTICS_COLLECTOR_DEFINE(prv_collect_stats);
+
 static void prv_put_touch_event(TouchEventType type, int16_t x, int16_t y) {
   PebbleEvent e = {
     .type = PEBBLE_TOUCH_EVENT,
@@ -261,6 +321,7 @@ static void prv_put_touch_event(TouchEventType type, int16_t x, int16_t y) {
       },
     },
   };
+  prv_note_event_put();
   event_put(&e);
 }
 
