@@ -248,8 +248,10 @@ static bool prv_app_twin_master_enabled(void *ctx) {
 }
 
 static void prv_app_twin_install_handler(void *ctx) {
-  // touch_service_set_system_handler also no-ops for watchfaces, so they never receive emulation.
-  touch_service_set_system_handler(touch_nav_dispatch, &s_app_state_ptr->touch_nav_state);
+  // Watchfaces have no touch service, so they get no handler and are never marked navigating.
+  if (!touch_service_set_system_handler(touch_nav_dispatch, &s_app_state_ptr->touch_nav_state)) {
+    return;
+  }
   // Mark the app twin live so the dispatch gate and touch-driven backlight treat this app as
   // navigating even when system nav (the Touch Navigation sub-pref) is off.
   sys_touch_set_app_nav_active(true);

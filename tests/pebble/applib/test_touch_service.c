@@ -36,8 +36,9 @@ PebbleTask pebble_task_get_current(void) {
   return PebbleTask_App;
 }
 
+static bool s_is_watchface;
 bool sys_app_is_watchface(void) {
-  return false;
+  return s_is_watchface;
 }
 
 TouchServiceState *app_state_get_touch_service_state(void) {
@@ -127,6 +128,7 @@ void test_touch_service__initialize(void) {
   s_unsubscribe_count = 0;
   s_subscribed_info = nullptr;
   s_touch_reset_count = 0;
+  s_is_watchface = false;
   s_system_rec = (HandlerRecord){};
   s_raw_rec = (HandlerRecord){};
   touch_service_state_init(&s_state);
@@ -234,4 +236,19 @@ void test_touch_service__unsubscribe_keeps_system_slot(void) {
   cl_assert(s_state.system_handler == prv_system_handler);
   cl_assert(s_state.subscribed);
   cl_assert_equal_i(s_unsubscribe_count, 0);
+}
+
+void test_touch_service__system_handler_reports_whether_it_took(void) {
+  cl_assert(touch_service_set_system_handler(prv_system_handler, &s_system_marker));
+  cl_assert(s_state.system_handler == prv_system_handler);
+  touch_service_set_system_handler(nullptr, nullptr);
+}
+
+void test_touch_service__watchface_gets_no_system_handler(void) {
+  // A watchface has no touch service: the handler is refused, so its caller can tell that the
+  // app twin is not live and must not mark the app as navigating.
+  s_is_watchface = true;
+  cl_assert(!touch_service_set_system_handler(prv_system_handler, &s_system_marker));
+  cl_assert(s_state.system_handler == nullptr);
+  cl_assert_equal_i(s_subscribe_count, 0);
 }

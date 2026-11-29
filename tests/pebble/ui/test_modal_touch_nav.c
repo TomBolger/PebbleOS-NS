@@ -168,7 +168,7 @@ bool sys_touch_app_nav_active(void) {
 
 // Captures the kernel touch-slot handler (the gated modal dispatcher subscribed via
 // modal_touch_nav_subscribe).
-FAKE_VOID_FUNC(touch_service_set_system_handler, TouchServiceHandler, void *);
+FAKE_VALUE_FUNC(bool, touch_service_set_system_handler, TouchServiceHandler, void *);
 
 RecognizerManager *app_state_get_recognizer_manager(void) {
   return &s_app_recognizer_manager;
