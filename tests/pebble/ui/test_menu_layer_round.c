@@ -424,3 +424,160 @@ void test_menu_layer_round__list_scroll(void) {
   cl_assert_equal_i(menu_round_list_scroll(2, 3, 38, 2), 0);
   cl_assert_equal_i(menu_round_list_scroll(4, 5, 38, 2), 0);
 }
+
+// A banner: the cap of a circle hanging into the top of the display, as over the launcher's apps,
+// with its icon and label
+#define BANNER_RADIUS  140
+#define BANNER_CAP     48
+#define BANNER_CONTENT GRect(94, 15, 72, 24)
+
+static MenuRoundBanner prv_banner(int16_t drop) {
+  MenuRoundBanner banner;
+  cl_assert(
+      menu_round_banner(DISPLAY, BANNER_RADIUS, 0, BANNER_CAP, BANNER_CONTENT, drop, &banner));
+  return banner;
+}
+
+static bool prv_banner_shows(int16_t drop) {
+  MenuRoundBanner banner;
+  return menu_round_banner(DISPLAY, BANNER_RADIUS, 0, BANNER_CAP, BANNER_CONTENT, drop, &banner);
+}
+
+static bool prv_box_contains(const GRect *outer, const GRect *inner) {
+  return (inner->origin.x >= outer->origin.x) && (inner->origin.y >= outer->origin.y) &&
+         (grect_get_max_x(inner) <= grect_get_max_x(outer)) &&
+         (grect_get_max_y(inner) <= grect_get_max_y(outer));
+}
+
+//! Every corner of \a box is inside the circle at \a x, \a y of \a r
+static void prv_assert_box_in_circle(const GRect *box, int32_t x, int32_t y, int32_t r) {
+  const int32_t xs[] = {box->origin.x, grect_get_max_x(box)};
+  const int32_t ys[] = {box->origin.y, grect_get_max_y(box)};
+  for (unsigned i = 0; i < 2; i++) {
+    for (unsigned j = 0; j < 2; j++) {
+      cl_assert(prv_distance(xs[i] - x, ys[j] - y) <= r + 1);
+    }
+  }
+}
+
+void test_menu_layer_round__banner_at_rest_hangs_from_the_top(void) {
+  const MenuRoundBanner banner = prv_banner(0);
+  cl_assert_equal_i(banner.center.x, 130);
+  // The circle's lowest point is the cap's bottom edge
+  cl_assert_equal_i(banner.center.y + BANNER_RADIUS, BANNER_CAP);
+  cl_assert(grect_equal(&banner.content, &BANNER_CONTENT));
+  // All of the content shows
+  cl_assert(grect_equal(&banner.box, &BANNER_CONTENT));
+}
+
+void test_menu_layer_round__banner_taken_up_goes_off_the_top(void) {
+  for (int16_t drop = 0; drop > -BANNER_CAP; drop--) {
+    const MenuRoundBanner banner = prv_banner(drop);
+    cl_assert_equal_i(banner.center.x, 130);
+    cl_assert_equal_i(banner.center.y, BANNER_CAP - BANNER_RADIUS + drop);
+    cl_assert_equal_i(banner.content.origin.x, BANNER_CONTENT.origin.x);
+    cl_assert_equal_i(banner.content.origin.y, BANNER_CONTENT.origin.y + drop);
+    // All of it, as it goes
+    cl_assert(grect_equal(&banner.box, &banner.content));
+  }
+  cl_assert(!prv_banner_shows(-BANNER_CAP));
+  cl_assert(!prv_banner_shows(-500));
+}
+
+void test_menu_layer_round__banner_taken_down_turns_down_the_left_side(void) {
+  int32_t last_distance = 130 + BANNER_RADIUS - BANNER_CAP;
+  for (int16_t drop = 1; drop < 260; drop++) {
+    const MenuRoundBanner banner = prv_banner(drop);
+    // Counterclockwise, on the left of the middle and never below it
+    cl_assert(banner.center.x <= 130);
+    cl_assert(banner.center.y <= 130);
+    // Sinking out of the display as it turns
+    const int32_t distance = prv_distance(banner.center.x - 130, banner.center.y - 130);
+    cl_assert(distance >= last_distance - 1);
+    last_distance = distance;
+    // The content keeps where it is on the banner
+    const GPoint content = grect_center_point(&banner.content);
+    cl_assert(PBL_ABS(prv_distance(content.x - banner.center.x, content.y - banner.center.y) -
+                      (27 - (BANNER_CAP - BANNER_RADIUS))) <= 1);
+    cl_assert_equal_i(banner.content.size.w, BANNER_CONTENT.size.w);
+    cl_assert_equal_i(banner.content.size.h, BANNER_CONTENT.size.h);
+    // What shows of it, of content that fits at rest, is inside the banner and the display
+    cl_assert(prv_box_contains(&banner.content, &banner.box));
+    if (!grect_is_empty(&banner.box)) {
+      prv_assert_box_in_circle(&banner.box, banner.center.x, banner.center.y, BANNER_RADIUS);
+      prv_assert_box_in_circle(&banner.box, 130, 130, 130);
+    }
+  }
+  // A quarter turn round: on the left, level with the middle
+  const MenuRoundBanner last = prv_banner(259);
+  cl_assert(last.center.x < 0);
+  cl_assert(PBL_ABS(last.center.y - 130) <= 2);
+}
+
+void test_menu_layer_round__banner_content_narrows_away(void) {
+  // Less and less of it shows as the banner turns, until none does
+  int32_t last_area = BANNER_CONTENT.size.w * BANNER_CONTENT.size.h;
+  bool gone = false;
+  for (int16_t drop = 1; drop < 260; drop++) {
+    const MenuRoundBanner banner = prv_banner(drop);
+    const int32_t area = banner.box.size.w * banner.box.size.h;
+    // Give or take rounding to pixels
+    cl_assert(area <= last_area + 2 * (BANNER_CONTENT.size.w + BANNER_CONTENT.size.h));
+    last_area = area;
+    gone = gone || (area == 0);
+  }
+  cl_assert(gone);
+}
+
+void test_menu_layer_round__banner_content_too_large_shows_at_rest(void) {
+  // Larger text spills past the cap at rest: it all shows there, and is cut down steadily from it
+  const GRect large = GRect(60, 0, 140, 50);
+  MenuRoundBanner banner;
+  cl_assert(menu_round_banner(DISPLAY, BANNER_RADIUS, 0, BANNER_CAP, large, 0, &banner));
+  cl_assert(grect_equal(&banner.box, &large));
+  GRect last = banner.box;
+  for (int16_t drop = 1; drop < 260; drop++) {
+    cl_assert(menu_round_banner(DISPLAY, BANNER_RADIUS, 0, BANNER_CAP, large, drop, &banner));
+    cl_assert(PBL_ABS(banner.box.size.w - last.size.w) <= 6);
+    cl_assert(PBL_ABS(banner.box.size.h - last.size.h) <= 3);
+    last = banner.box;
+  }
+  cl_assert(grect_is_empty(&last));
+}
+
+void test_menu_layer_round__banner_of_a_list_resting_lower(void) {
+  // A short list rests lower: its banner hangs down to its top, and is out of view as its top
+  // reaches the bottom of the display
+  MenuRoundBanner banner;
+  const GRect content = GRect(94, 35, 72, 24);
+  cl_assert(menu_round_banner(DISPLAY, BANNER_RADIUS, 20, BANNER_CAP, content, 0, &banner));
+  cl_assert_equal_i(banner.center.y + BANNER_RADIUS, 20 + BANNER_CAP);
+  cl_assert(grect_equal(&banner.box, &content));
+  cl_assert(menu_round_banner(DISPLAY, BANNER_RADIUS, 20, BANNER_CAP, content, 235, &banner));
+  cl_assert(!menu_round_banner(DISPLAY, BANNER_RADIUS, 20, BANNER_CAP, content, 240, &banner));
+  // Taken up, it goes off the top as the cap's edge does
+  cl_assert(menu_round_banner(DISPLAY, BANNER_RADIUS, 20, BANNER_CAP, content, 1 - 20 - BANNER_CAP,
+                              &banner));
+  cl_assert(!menu_round_banner(DISPLAY, BANNER_RADIUS, 20, BANNER_CAP, content, -20 - BANNER_CAP,
+                               &banner));
+}
+
+void test_menu_layer_round__banner_out_of_view_once_taken_the_display_down(void) {
+  cl_assert(prv_banner_shows(250));
+  cl_assert(!prv_banner_shows(260));
+  cl_assert(!prv_banner_shows(400));
+  cl_assert(!prv_banner_shows(INT16_MAX));
+}
+
+void test_menu_layer_round__banner_moves_smoothly(void) {
+  // A pixel of the list's travel never moves it more than a few, either way through rest
+  MenuRoundBanner last = prv_banner(1 - BANNER_CAP);
+  for (int16_t drop = 2 - BANNER_CAP; drop < 255; drop++) {
+    const MenuRoundBanner banner = prv_banner(drop);
+    cl_assert(PBL_ABS(banner.center.x - last.center.x) <= 3);
+    cl_assert(PBL_ABS(banner.center.y - last.center.y) <= 3);
+    cl_assert(PBL_ABS(banner.content.origin.x - last.content.origin.x) <= 3);
+    cl_assert(PBL_ABS(banner.content.origin.y - last.content.origin.y) <= 3);
+    last = banner;
+  }
+}
