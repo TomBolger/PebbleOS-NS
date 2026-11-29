@@ -158,19 +158,20 @@ void alerts_preferences_set_notification_dismissal_sync(bool enable);
 void alerts_preferences_set_notification_sync_request(const void *request, size_t length);
 
 /**
- * @brief Get whether the notification history is split into the phone's sections
- * (Conversations, Notifications, Silent and its categories).
+ * @brief Get whether the notification history groups notifications: in the phone's sections
+ * (Conversations, Notifications, Silent and its categories) when the phone mirrors them, and in
+ * stacks as Group by says. Off lists them newest first, one row each, as stock does.
  *
  * @return true if enabled (default), false otherwise.
  */
-bool alerts_preferences_get_notification_sections(void);
+bool alerts_preferences_get_notification_grouping(void);
 
 /**
- * @brief Set whether the notification history is split into the phone's sections.
+ * @brief Set whether the notification history groups notifications.
  *
  * @param enable true to enable.
  */
-void alerts_preferences_set_notification_sections(bool enable);
+void alerts_preferences_set_notification_grouping(bool enable);
 
 /**
  * @brief Get which notification history sections are closed, one bit per section.
@@ -207,14 +208,12 @@ typedef enum {
  */
 NotificationGroupingRange alerts_preferences_get_notification_grouping_range(void);
 
-/** @brief What notifications the phone doesn't stack are stacked by in history. */
+/** @brief What notifications the phone doesn't stack are stacked by in history, when grouped. */
 typedef enum {
   /** The app that posted them, as the phone does (default). */
   NotificationGroupBy_App = 0,
   /** Their sender, within the grouping range; Android only. */
   NotificationGroupBy_Sender,
-  /** Nothing: they are listed one by one. */
-  NotificationGroupBy_Off,
   /** Number of choices. */
   NotificationGroupByCount,
 } NotificationGroupBy;
@@ -223,7 +222,8 @@ typedef enum {
  * @brief Get what notifications are stacked by in history.
  *
  * Stored as notifGroupByApp and the grouping range, so a sender range set before this
- * preference existed reads as NotificationGroupBy_Sender.
+ * preference existed reads as NotificationGroupBy_Sender. Not stacking at all is
+ * alerts_preferences_get_notification_grouping().
  *
  * @return What notifications are stacked by.
  */

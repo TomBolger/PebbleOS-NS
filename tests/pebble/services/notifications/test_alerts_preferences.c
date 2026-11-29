@@ -113,12 +113,18 @@ void test_alerts_preferences__window_timeout_keeps_valid_values(void) {
             NOTIF_WINDOW_TIMEOUT_INFINITE);
 }
 
+#define PREF_KEY_NOTIF_GROUPING       "notifGrouping"
 #define PREF_KEY_NOTIF_GROUP_BY_APP   "notifGroupByApp"
 #define PREF_KEY_NOTIF_GROUPING_RANGE "notifGroupingRange"
 
 static void prv_set_group_by_app(bool enable) {
   prv_set(NOTIF_PREFS_FILE_NAME, NOTIF_PREFS_FILE_LEN, PREF_KEY_NOTIF_GROUP_BY_APP,
           strlen(PREF_KEY_NOTIF_GROUP_BY_APP), &enable, sizeof(enable));
+}
+
+static void prv_set_grouping(bool enable) {
+  prv_set(NOTIF_PREFS_FILE_NAME, NOTIF_PREFS_FILE_LEN, PREF_KEY_NOTIF_GROUPING,
+          strlen(PREF_KEY_NOTIF_GROUPING), &enable, sizeof(enable));
 }
 
 static void prv_set_grouping_range(NotificationGroupingRange range) {
@@ -151,10 +157,45 @@ void test_alerts_preferences__group_by_reads_stored_app(void) {
   prv_set_group_by_app(false);
   alerts_preferences_init();
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
+}
 
+void test_alerts_preferences__grouping_defaults_to_on(void) {
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+void test_alerts_preferences__grouping_reads_stored(void) {
+  prv_set_grouping(false);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+void test_alerts_preferences__grouping_set(void) {
+  alerts_preferences_init();
+  alerts_preferences_set_notification_grouping(false);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+  alerts_preferences_set_notification_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+// Group by Off, before Grouping replaced it, stored no app and no sender range
+void test_alerts_preferences__group_by_off_becomes_grouping_off(void) {
+  prv_set_group_by_app(false);
   prv_set_grouping_range(NotificationGroupingRange_Never);
   alerts_preferences_init();
-  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Off);
+  cl_assert(!alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+
+  // Once Grouping is stored, it is not migrated again
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
 }
 
 void test_alerts_preferences__group_by_set(void) {
@@ -166,11 +207,6 @@ void test_alerts_preferences__group_by_set(void) {
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
   cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
                     NotificationGroupingRange_All);
-
-  alerts_preferences_set_notification_group_by(NotificationGroupBy_Off);
-  alerts_preferences_init();
-  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Off);
-  cl_assert(!alerts_preferences_get_notification_group_by_app());
 
   alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
   alerts_preferences_init();
