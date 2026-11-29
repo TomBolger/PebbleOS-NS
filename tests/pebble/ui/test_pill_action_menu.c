@@ -234,6 +234,7 @@ void vibes_enqueue_custom_pattern(VibePattern pattern) {
 static const ActionMenuItem *s_selections[MAX_EVENTS];
 static int s_num_selections;
 static int s_num_did_close;
+static const ActionMenuItem *s_performed;
 
 static void prv_selection_changed(const ActionMenuItem *item, void *context) {
   cl_assert(s_num_selections < MAX_EVENTS);
@@ -245,6 +246,9 @@ static void prv_did_close(ActionMenu *action_menu, const ActionMenuItem *item, v
 }
 
 static void prv_perform(ActionMenu *action_menu, const ActionMenuItem *item, void *context) {
+  // Before the menu says it closes with it
+  cl_assert_equal_i(s_num_did_close, 0);
+  s_performed = item;
 }
 
 // A root of three actions and a submenu of two whose highlight is followed, as the alarm's sound
@@ -291,6 +295,7 @@ void test_pill_action_menu__initialize(void) {
 
   s_num_selections = 0;
   s_num_did_close = 0;
+  s_performed = nullptr;
   s_num_measures = 0;
   s_num_vibes = 0;
   shell_prefs_set_menu_scroll_vibe_behavior(MenuScrollNoVibe);
@@ -469,4 +474,25 @@ void test_pill_action_menu__opens_from_a_banner_as_out_of_a_menu(void) {
   cl_assert_equal_i(s_card.frame.origin.x, 0);
   cl_assert(s_window.click_config_provider == provider);
   layer_remove_from_parent(&s_card);
+}
+
+void test_pill_action_menu__a_level_of_short_items_is_a_grid(void) {
+  // Seven emoji: rows of three, each item a step down the list
+  ActionMenuLevel *emoji = prv_create_level(7);
+  emoji->display_mode = ActionMenuLevelDisplayModeThin;
+  for (int i = 0; i < 7; i++) {
+    emoji->items[i] = (ActionMenuItem){.label = "E", .perform_action = prv_perform};
+  }
+  s_config.root_level = emoji;
+  cl_assert(prv_open());
+  prv_draw();
+  // Each label is measured once, to fit it in its cell
+  cl_assert_equal_i(s_num_measures, 7);
+  for (int i = 0; i < 4; i++) {
+    prv_click(BUTTON_ID_DOWN);
+  }
+  prv_click(BUTTON_ID_SELECT);
+  cl_assert(s_performed == &emoji->items[4]);
+  cl_assert_equal_i(s_num_did_close, 1);
+  free(emoji);
 }
