@@ -16,6 +16,7 @@
 #include <applib/graphics/gtypes.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/content_indicator.h>
+#include <applib/ui/menu_layer_private.h>
 #include <applib/ui/menu_layer_round.h>
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
@@ -233,7 +234,8 @@ static int16_t prv_menu_layer_get_header_height([[maybe_unused]] MenuLayer *menu
 }
 
 //! The banner over the apps: a circle hanging from above the screen in the highlight colour, like
-//! the round notification banner, with the "Apps" icon and label
+//! the round notification banner, with the "Apps" icon and label. It turns round the bezel with the
+//! apps as they wrap around.
 static void prv_menu_layer_draw_header(GContext *ctx, const Layer *cell_layer,
                                        [[maybe_unused]] uint16_t section_index, void *context) {
   LauncherMenuLayer *launcher_menu_layer = context;
@@ -244,11 +246,6 @@ static void prv_menu_layer_draw_header(GContext *ctx, const Layer *cell_layer,
   if (bottom <= 0) {
     return;
   }
-  graphics_context_set_fill_color(ctx, menu_layer->highlight_colors[MenuLayerColorBackground]);
-  graphics_fill_circle(ctx, GPoint(bounds.size.w / 2, bottom - BANNER_CIRCLE_RADIUS),
-                       BANNER_CIRCLE_RADIUS);
-
-  const GColor color = menu_layer->highlight_colors[MenuLayerColorForeground];
   const LauncherMenuLayerStyle *style =
       &system_theme_get_style_for_size(launcher_menu_layer->content_size)->launcher;
   const GFont font = fonts_get_system_font(style->title_font_key);
@@ -256,17 +253,30 @@ static void prv_menu_layer_draw_header(GContext *ctx, const Layer *cell_layer,
   const GSize label_size = graphics_text_layout_get_max_used_size(
       ctx, label, font, GRect(0, 0, bounds.size.w, fonts_get_font_height(font)),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  // The icon and the label beside it, centred
   const int16_t width = APPS_ICON_SIZE + ROUND_BANNER_ICON_SPACING + label_size.w;
   const int16_t center_y = (bottom / 2) + ROUND_BANNER_CONTENT_OFFSET_Y;
   const int16_t left = (bounds.size.w - width) / 2;
-  launcher_menu_layer_draw_apps_icon(ctx, GPoint(left, center_y - (APPS_ICON_SIZE / 2)),
-                                     system_theme_get_fg_color(), system_theme_get_bg_color());
-
-  graphics_context_set_text_color(ctx, color);
+  GRect icon_box = GRect(left, center_y - (APPS_ICON_SIZE / 2), APPS_ICON_SIZE, APPS_ICON_SIZE);
   const int16_t font_h = fonts_get_font_height(font);
   // Gothic draws its capitals about a third of its height below the top of the box
-  const GRect label_box = GRect(left + APPS_ICON_SIZE + ROUND_BANNER_ICON_SPACING,
-                                center_y - ((font_h * 2) / 3), label_size.w, font_h);
+  GRect label_box = GRect(left + APPS_ICON_SIZE + ROUND_BANNER_ICON_SPACING,
+                          center_y - ((font_h * 2) / 3), label_size.w, font_h);
+  // The descenders hang a little below the box
+  const GRect label_ink = grect_inset(label_box, GEdgeInsets(0, 0, -(font_h / 3), 0));
+  const GRect rest = grect_union(&icon_box, &label_ink);
+  GRect content = rest;
+  if (!menu_layer_draw_round_banner(ctx, cell_layer, bottom,
+                                    menu_layer->highlight_colors[MenuLayerColorBackground],
+                                    &content)) {
+    return;
+  }
+  const GPoint moved = gpoint_sub(content.origin, rest.origin);
+  gpoint_add_eq(&icon_box.origin, moved);
+  gpoint_add_eq(&label_box.origin, moved);
+  launcher_menu_layer_draw_apps_icon(ctx, icon_box.origin, system_theme_get_fg_color(),
+                                     system_theme_get_bg_color());
+  graphics_context_set_text_color(ctx, menu_layer->highlight_colors[MenuLayerColorForeground]);
   graphics_draw_text(ctx, label, font, label_box, GTextOverflowModeTrailingEllipsis,
                      GTextAlignmentLeft, nullptr);
 }
@@ -348,6 +358,9 @@ void launcher_menu_layer_init(LauncherMenuLayer *launcher_menu_layer,
       menu_layer, shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnWrapAround);
   menu_layer_set_scroll_vibe_on_blocked(
       menu_layer, shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked);
+#if PBL_ROUND
+  menu_layer_set_round_banner(menu_layer, true);
+#endif
 
   // Only setup the content indicator on round
 #if PBL_ROUND
