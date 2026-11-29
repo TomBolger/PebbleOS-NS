@@ -43,7 +43,7 @@ typedef struct HealthSpans {
 //! are found in holds about five and a half days of minutes
 #define HEALTH_DATA_WALK_DAYS 7
 
-//! What the overview of a day shows
+//! What the round cards show of a day
 typedef struct HealthDayData {
   //! How many days before today the day is
   int days_ago;
@@ -159,11 +159,6 @@ int32_t health_data_current_distance_meters_get(HealthData *health_data);
 //! @return the current calories
 int32_t health_data_current_calories_get(HealthData *health_data);
 
-//! Get the time spent active today
-//! @param health_data A pointer to the health data to use
-//! @return the active time today in seconds
-int32_t health_data_current_active_seconds_get(HealthData *health_data);
-
 //! Get current number of steps that should be taken by this time today
 //! @param health_data A pointer to the health data to use
 //! @return The integer number of steps that should be taken by this time today
@@ -203,11 +198,11 @@ int32_t health_data_sleep_get_cur_wday_average(HealthData *health_data);
 //! @return the current deep sleep length
 int32_t health_data_current_deep_sleep_get(HealthData *health_data);
 
-//! Get what the overview of a day shows, from today to HEALTH_DATA_NUM_DAYS - 1 days before it.
+//! Get what the round cards show of a day, from today to HEALTH_DATA_NUM_DAYS - 1 days before it.
 //! Today's is what the health data has; a day before it reads its history and typical values.
 //! @param health_data A pointer to the health data to use
 //! @param days_ago How many days before today the day is
-//! @param[out] day_out What the overview of the day shows
+//! @param[out] day_out What the round cards show of the day
 void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *day_out);
 
 //! Reads today's walks and runs again if there have been steps since they were last read, and
