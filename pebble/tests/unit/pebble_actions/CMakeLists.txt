@@ -23,4 +23,8 @@ pebble_unit_test(test_timeline_actions
     pebble/src/services/timeline/actions_endpoint.c
     pebble/src/services/timeline/timeline.c
     pebble/src/services/timeline/timeline_actions.c
+  DEFINES CONFIG_PEBBLE_KEYBOARD
+  INCLUDES
+    third_party/pebble_keyboard/include
+    third_party/pebble_keyboard/pebble-keyboard/include
 )
