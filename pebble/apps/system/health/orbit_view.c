@@ -1817,14 +1817,14 @@ static void prv_workout_select(HealthOrbitView *view) {
   }
 }
 
-//! Up or Down on the kinds of workout moves the selection; on the workout, Down, by the End bubble,
-//! asks whether to end it, paused or not, and Up or Down takes that back
 //! Takes back asking whether to end the workout: the line rolls back to how it is going
 static void prv_cancel_end(HealthOrbitView *view) {
   health_data_update_workout(view->health_data);
   prv_roll_status(view, prv_workout_status(health_data_workout_get(view->health_data)));
 }
 
+//! Up or Down on the kinds of workout moves the selection; on the workout, Down, by the End bubble,
+//! asks whether to end it, paused or not, and Up or Down takes that back
 static void prv_workout_up_down(HealthOrbitView *view, bool down) {
   if (view->workout.countdown > 0) {
     return;
