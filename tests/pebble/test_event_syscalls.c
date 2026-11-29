@@ -17,8 +17,10 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Fakes
 
+static bool s_from_user;
+
 bool arch_syscall_returns_to_user(void *ret_addr) {
-  return true;
+  return s_from_user;
 }
 
 static PebbleEvent s_posted_event;
@@ -72,7 +74,17 @@ struct pbl_msgq *event_kernel_to_kernel_event_queue(void) {
   return nullptr;
 }
 
+static int s_kernel_main_subscribes;
+static int s_kernel_main_unsubscribes;
+
 void event_service_subscribe_from_kernel_main(PebbleSubscriptionEvent *subscription) {
+  cl_assert_equal_b(subscription->subscribe, true);
+  s_kernel_main_subscribes++;
+}
+
+void event_service_unsubscribe_from_kernel_main(PebbleSubscriptionEvent *subscription) {
+  cl_assert_equal_b(subscription->subscribe, false);
+  s_kernel_main_unsubscribes++;
 }
 
 uint32_t process_manager_process_events_waiting(PebbleTask task) {
@@ -106,11 +118,14 @@ static void prv_unsubscribe(PebbleEventType type) {
 void test_event_syscalls__initialize(void) {
   stubs_syscall_init();
   stub_pebble_tasks_set_current(PebbleTask_App);
+  s_from_user = true;
   s_posted_event = (PebbleEvent){};
   s_num_posted_events = 0;
   s_text_in_region = true;
   s_plugin_index = 1;
   s_event_service_state = (EventServiceInfo){};
+  s_kernel_main_subscribes = 0;
+  s_kernel_main_unsubscribes = 0;
 }
 
 void test_event_syscalls__subscribe_allowed(void) {
@@ -230,4 +245,24 @@ void test_event_syscalls__post_plugin(void) {
   prv_post((PebbleEvent){.type = PEBBLE_PLUGIN_SERVICE_EVENT});
   cl_assert_equal_i(s_num_posted_events, 2);
   cl_assert_equal_i(s_posted_event.task_mask, prv_all_but(0));
+}
+
+void test_event_syscalls__kernel_main_subscriptions_are_immediate(void) {
+  // KernelMain changes its own subscriptions at once both ways: an unsubscription queued behind a
+  // later subscription would drop it.
+  stub_pebble_tasks_set_current(PebbleTask_KernelMain);
+  s_from_user = false;
+  prv_subscribe(PEBBLE_TOUCH_EVENT);
+  prv_unsubscribe(PEBBLE_TOUCH_EVENT);
+  prv_subscribe(PEBBLE_TOUCH_EVENT);
+  cl_assert_equal_i(s_kernel_main_subscribes, 2);
+  cl_assert_equal_i(s_kernel_main_unsubscribes, 1);
+  cl_assert_equal_i(s_num_posted_events, 0);
+}
+
+void test_event_syscalls__app_unsubscribe_is_posted(void) {
+  prv_unsubscribe(PEBBLE_TICK_EVENT);
+  cl_assert_equal_i(s_num_posted_events, 1);
+  cl_assert_equal_b(s_posted_event.subscription.subscribe, false);
+  cl_assert_equal_i(s_kernel_main_unsubscribes, 0);
 }

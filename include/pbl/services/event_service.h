@@ -99,6 +99,16 @@ void event_service_handle_event(PebbleEvent *e);
 void event_service_subscribe_from_kernel_main(PebbleSubscriptionEvent *subscription);
 
 /**
+ * @brief Unsubscribe a task from an event type.
+ *
+ * Must be called from KernelMain. KernelMain's own subscriptions change at once both ways, so an
+ * unsubscription cannot land after a later subscription and undo it.
+ *
+ * @param subscription Subscription to remove.
+ */
+void event_service_unsubscribe_from_kernel_main(PebbleSubscriptionEvent *subscription);
+
+/**
  * @brief Handle a subscription or unsubscription event.
  *
  * Called from the KernelMain event loop.
