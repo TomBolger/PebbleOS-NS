@@ -39,6 +39,10 @@ void test_notifications_clear__initialize(void) {
 void test_notifications_clear__cleanup(void) {
 }
 
+void test_notifications_clear__row_label(void) {
+  cl_assert_equal_s(notifications_clear_row_label(), "Dismiss All");
+}
+
 // The phone resends what it still has, so clearing asks to dismiss each notification there too,
 // and does
 void test_notifications_clear__question(void) {

@@ -791,7 +791,7 @@ static void prv_draw_dismiss_all_row(GContext *ctx, const Layer *cell_layer) {
   graphics_context_set_text_color(ctx, menu_cell_layer_is_highlighted(cell_layer)
                                            ? prv_highlight_text_color()
                                            : notification_style_fg());
-  graphics_draw_text(ctx, pbl_i18n_get("Dismiss All", s_data),
+  graphics_draw_text(ctx, pbl_i18n_get(notifications_clear_row_label(), s_data),
                      notification_style_scaled_font(24, true),
                      GRect(0, (bounds.size.h - height) / 2 - 4, bounds.size.w, height + 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);

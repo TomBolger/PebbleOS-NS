@@ -14,6 +14,10 @@ static bool prv_phone_is_connected(void) {
   return (pbl_pp_session_get_system() != nullptr) || gap_le_connect_is_connected_as_slave();
 }
 
+const char *notifications_clear_row_label(void) {
+  return pbl_i18n_noop("Dismiss All");
+}
+
 const char *notifications_clear_question(void) {
   return prv_phone_is_connected()
              /// Asked before dismissing every notification on the phone and the watch
