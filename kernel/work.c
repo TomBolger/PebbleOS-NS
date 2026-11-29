@@ -5,6 +5,7 @@
 
 #include <string.h>
 
+#include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/mcu/fpu.h>
 #include <pbl/util/misc.h>
@@ -168,12 +169,19 @@ void pbl_workq_thread(void *arg) {
       continue;
     }
 
+    q->current_start = pbl_uptime_ticks();
     // The function may have freed the item: only compare its address from here on.
     fn(work);
     // Or the next items pay for stacking the FPU registers on every context switch.
     mcu_fpu_cleanup();
+    const uint64_t end = pbl_uptime_ticks();
 
     key = arch_irq_lock();
+    // A call's function, not the pool's trampoline
+    if (q->watching && (end - q->current_start) > q->watch_ticks) {
+      q->watch_ticks = end - q->current_start;
+      q->watch_fn = q->current_fn;
+    }
     q->current = nullptr;
     q->current_fn = nullptr;
     if (boosted) {
@@ -233,6 +241,22 @@ void pbl_workq_flush(struct pbl_workq *q) {
   arch_irq_unlock(key);
 
   prv_barrier_wait(&barrier);
+}
+
+void pbl_workq_watch_start(struct pbl_workq *q) {
+  unsigned int key = arch_irq_lock();
+  q->watching = true;
+  q->watch_fn = nullptr;
+  q->watch_ticks = 0U;
+  arch_irq_unlock(key);
+}
+
+void pbl_workq_watch_get(struct pbl_workq *q, void **fn, uint64_t *ticks) {
+  unsigned int key = arch_irq_lock();
+  *fn = q->watch_fn;
+  *ticks = q->watch_ticks;
+  q->watching = false;
+  arch_irq_unlock(key);
 }
 
 void *pbl_workq_current_fn(const struct pbl_workq *q) {
