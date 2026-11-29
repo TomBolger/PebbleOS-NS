@@ -164,6 +164,18 @@ int16_t health_orbit_week_row_center_y(int index);
 //! @return false if the row has no room for a pill
 bool health_orbit_week_row(GSize display, int index, MenuRoundShape *pill);
 
+//! The pill of week row \a index with the rows moved up by \a scroll, as for
+//! health_orbit_week_row().
+bool health_orbit_week_row_scrolled(GSize display, int index, int16_t scroll, MenuRoundShape *pill);
+
+//! Rows of the week the selection walks down before the days scroll up under it: to the middle row
+#define HEALTH_WEEK_EDGE_ROWS 3
+
+//! The day on the week's top row with the day \a selected of \a num_days selected: the selection
+//! walks down to the middle row as a round list's does, the days then scroll up under it, and it
+//! walks on down from the middle with the oldest day on the bottom row.
+int health_orbit_week_top_day(int selected, int num_days);
+
 //! Center of the bubble of the button by Select, or by Down if \a down, on the workout.
 GPoint health_orbit_workout_button_center(GSize display, bool down);
 

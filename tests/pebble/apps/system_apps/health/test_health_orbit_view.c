@@ -711,15 +711,15 @@ void test_health_orbit_view__week_selection_stops_at_the_ends(void) {
   // Up on today stays there
   prv_move_selection(s_view, false /* down */);
   cl_assert_equal_i(s_view->week_selection, 0);
-  for (int i = 0; i < 2 * HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
+  for (int i = 0; i < 2 * HEALTH_ORBIT_WEEK_NUM_DAYS; i++) {
     prv_move_selection(s_view, true /* down */);
   }
-  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
+  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_DAYS - 1);
   // The outline moves from the row it was on
   prv_rest(s_view);
   prv_move_selection(s_view, false /* down */);
-  cl_assert_equal_i(s_view->selection_from, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
-  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_ROWS - 2);
+  cl_assert_equal_i(s_view->selection_from, HEALTH_ORBIT_WEEK_NUM_DAYS - 1);
+  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_DAYS - 2);
   cl_assert_equal_i(s_view->selection_travel, 0);
 }
 
@@ -739,6 +739,10 @@ static void prv_down(ClickRecognizerRef recognizer, void *context) {
 static void prv_up(ClickRecognizerRef recognizer, void *context) {
   HealthOrbitView *view = context;
   prv_move_day(view, false /* down */);
+}
+
+static void prv_up_down_down(ClickRecognizerRef recognizer, void *context) {
+  prv_up_down(context, true /* down */);
 }
 
 void test_health_orbit_view__days_open_from_today_and_back(void) {
@@ -895,22 +899,26 @@ void test_health_orbit_view__day_opens_from_the_week_and_back(void) {
   cl_assert_equal_i(s_view->week_selection, 0);
 }
 
-void test_health_orbit_view__back_from_a_day_before_the_week_selects_its_oldest_day(void) {
+void test_health_orbit_view__back_from_a_day_before_the_week_selects_it_scrolled_to(void) {
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionSteps);
   prv_press(prv_select_click_handler, 1);
-  s_view->week_selection = HEALTH_ORBIT_WEEK_NUM_ROWS - 1;
+  prv_press(prv_up_down_down, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
   prv_press(prv_select_click_handler, 1);
   prv_press(prv_down, 3);
   cl_assert_equal_i(s_view->day, HEALTH_ORBIT_WEEK_NUM_ROWS + 2);
+  // Back on the week, the day selected on the middle row, the days scrolled up under it
   prv_press(prv_back_click_handler, 1);
   cl_assert(s_view->week);
-  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
-  // Today's row for today
+  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_ROWS + 2);
+  cl_assert_equal_i(s_view->list_top, HEALTH_ORBIT_WEEK_NUM_ROWS + 2 - HEALTH_WEEK_EDGE_ROWS);
+  cl_assert_equal_i(s_view->list_scroll, s_view->list_top * HEALTH_WEEK_ROW_PITCH);
+  // Today's row for today, the days back on today
   prv_press(prv_select_click_handler, 1);
   prv_press(prv_up, HEALTH_DATA_NUM_DAYS);
   prv_press(prv_back_click_handler, 1);
   cl_assert_equal_i(s_view->week_selection, 0);
+  cl_assert_equal_i(s_view->list_top, 0);
 }
 
 void test_health_orbit_view__sleep_week_opens_the_day_the_night_ended(void) {
@@ -1437,7 +1445,7 @@ static void prv_render_selection_moving(int from, int to, int eighths) {
 //! Checks the selection's outline is drawn over the rows, white along the top and bottom of the
 //! shape it is round
 static void prv_check_outline_on_top(void) {
-  MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS];
+  MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1];
   prv_get_week_rows(s_view, rows);
   const MenuRoundShape outline = prv_selection_pill(s_view, rows);
   const int16_t x = outline.box.origin.x + outline.box.size.w / 2;
@@ -1923,4 +1931,94 @@ void test_health_orbit_view__old_day_has_its_distance_from_its_steps(void) {
   s_data.step_data[days_ago] = 0;
   health_data_day_get(&s_data, days_ago, &day);
   cl_assert_equal_i(day.distance_meters, 4);
+}
+
+void test_health_orbit_view__week_scrolls_back_through_all_the_days(void) {
+  // Down walks the selection to the middle row, then the days scroll up under it as a round
+  // list's do until the oldest day kept is on the bottom row, and the selection walks on to it
+  cl_assert_equal_i(HEALTH_ORBIT_WEEK_NUM_DAYS, ACTIVITY_HISTORY_DAYS);
+  const int last_top = HEALTH_ORBIT_WEEK_NUM_DAYS - HEALTH_ORBIT_WEEK_NUM_ROWS;
+  for (int day = 0; day < HEALTH_ORBIT_WEEK_NUM_DAYS; day++) {
+    const int top = health_orbit_week_top_day(day, HEALTH_ORBIT_WEEK_NUM_DAYS);
+    cl_assert_equal_i(top, PBL_CLAMP(day - HEALTH_WEEK_EDGE_ROWS, 0, last_top));
+    cl_assert(day - top >= 0 && day - top < HEALTH_ORBIT_WEEK_NUM_ROWS);
+  }
+  s_data = prv_sample_data();
+  for (int i = HEALTH_ORBIT_WEEK_NUM_ROWS; i < HEALTH_ORBIT_WEEK_NUM_DAYS; i++) {
+    s_data.step_data[i] = 5000 + i * 100;
+  }
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_press(prv_select_click_handler, 1);
+  for (int day = 1; day < HEALTH_ORBIT_WEEK_NUM_DAYS; day++) {
+    const int16_t from_top = s_view->list_top;
+    prv_up_down(s_view, true /* down */);
+    cl_assert_equal_i(s_view->week_selection, day);
+    cl_assert_equal_i(s_view->list_top, health_orbit_week_top_day(day, HEALTH_ORBIT_WEEK_NUM_DAYS));
+    // Either the outline moves a row or the days scroll a row under it, never both
+    cl_assert_equal_b(s_view->list_top != from_top,
+                      day > HEALTH_WEEK_EDGE_ROWS && day <= last_top + HEALTH_WEEK_EDGE_ROWS);
+    prv_rest(s_view);
+    cl_assert_equal_i(s_view->list_scroll, s_view->list_top * HEALTH_WEEK_ROW_PITCH);
+  }
+  cl_assert_equal_i(s_view->list_top, last_top);
+  // It stops at the oldest
+  prv_up_down(s_view, true /* down */);
+  cl_assert(s_view->animation == nullptr);
+  cl_assert_equal_i(s_view->week_selection, HEALTH_ORBIT_WEEK_NUM_DAYS - 1);
+  // Select opens that day, with its date and data
+  prv_press(prv_select_click_handler, 1);
+  const HealthDayData *day = s_view->card.day;
+  cl_assert_equal_i(s_view->day, HEALTH_ORBIT_WEEK_NUM_DAYS - 1);
+  cl_assert_equal_i(day->days_ago, HEALTH_ORBIT_WEEK_NUM_DAYS - 1);
+  cl_assert_equal_i(day->steps, s_data.step_data[HEALTH_ORBIT_WEEK_NUM_DAYS - 1]);
+  struct pbl_tm local_tm;
+  health_orbit_section_day_time(HealthOrbitSectionSteps, day->days_ago, &local_tm);
+  // 29 days before Wednesday 25 November
+  cl_assert_equal_i(local_tm.tm_mday, 27);
+  cl_assert_equal_i(local_tm.tm_mon, 9);
+  cl_assert_equal_i(local_tm.tm_wday, PBL_TUESDAY);
+  // Only the days in the minute file have their walks
+  cl_assert(health_data_walks_get(&s_data, HEALTH_DATA_WALK_DAYS) == nullptr);
+  cl_assert_equal_i(day->walks.count, 0);
+}
+
+void test_health_orbit_view__render_steps_week_scrolled(void) {
+  // Three weeks back: the days on the rows named by their weekday and date, the week's average
+  // above them as before
+  s_data = prv_sample_data();
+  for (int i = HEALTH_ORBIT_WEEK_NUM_ROWS; i < HEALTH_ORBIT_WEEK_NUM_DAYS; i++) {
+    s_data.step_data[i] = 5000 + (i % 5) * 1300;
+  }
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view);
+  for (int i = 0; i < 21; i++) {
+    prv_up_down(s_view, true /* down */);
+    prv_rest(s_view);
+  }
+  window_render(&s_view->window, &s_ctx);
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+void test_health_orbit_view__render_steps_week_scrolling(void) {
+  // Halfway through scrolling a row up, the rows going and coming under the edges of the rows
+  s_data = prv_sample_data();
+  for (int i = HEALTH_ORBIT_WEEK_NUM_ROWS; i < HEALTH_ORBIT_WEEK_NUM_DAYS; i++) {
+    s_data.step_data[i] = 5000 + (i % 5) * 1300;
+  }
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view);
+  for (int i = 0; i < 4; i++) {
+    prv_up_down(s_view, true /* down */);
+    prv_rest(s_view);
+  }
+  prv_up_down(s_view, true /* down */);
+  s_view->list_scroll = s_view->list_top_from * HEALTH_WEEK_ROW_PITCH + HEALTH_WEEK_ROW_PITCH / 2;
+  window_render(&s_view->window, &s_ctx);
+  // Nothing of a row shows above the first row's place, nor below the last's
+  const int16_t x = PBL_DISPLAY_WIDTH / 2;
+  const GColor bg = health_orbit_section_bg_color(HealthOrbitSectionSteps);
+  cl_assert(gcolor_equal(prv_pixel(x, HEALTH_WEEK_ROW_TOP - 1), bg));
+  cl_assert(gcolor_equal(
+      prv_pixel(x, HEALTH_WEEK_ROW_TOP + HEALTH_ORBIT_WEEK_NUM_ROWS * HEALTH_WEEK_ROW_PITCH), bg));
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
