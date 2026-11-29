@@ -257,11 +257,6 @@ static OrbitRing prv_workout_ring(const HealthWorkoutData *workout) {
   };
 }
 
-//! Whether a card is laid out as the Today card: today's, or a day's overview
-static bool prv_is_day_card(const HealthOrbitCard *card) {
-  return (card->section == HealthOrbitSectionToday) || card->day;
-}
-
 //! The day a card shows: its own, or today, read into \a today
 static const HealthDayData *prv_get_day(const HealthOrbitCard *card, HealthData *health_data,
                                         HealthDayData *today) {
@@ -276,12 +271,6 @@ static const HealthDayData *prv_get_day(const HealthOrbitCard *card, HealthData 
 static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, HealthDayData *today,
                          OrbitRing rings_out[HEALTH_ORBIT_CARD_MAX_RINGS]) {
   const HealthDayData *day = prv_get_day(card, health_data, today);
-  if (prv_is_day_card(card)) {
-    rings_out[0] = prv_steps_ring(day, TODAY_STEPS_RING_OUTER, TODAY_RING_THICKNESS);
-    rings_out[1] =
-        prv_sleep_ring(day, TODAY_SLEEP_RING_OUTER, TODAY_RING_THICKNESS, false /* typical_tick */);
-    return 2;
-  }
   switch (card->section) {
     case HealthOrbitSectionSteps:
       rings_out[0] = prv_steps_ring(day, CARD_RING_OUTER, CARD_RING_THICKNESS);
@@ -294,6 +283,10 @@ static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, H
       rings_out[0] = prv_workout_ring(health_data_workout_get(health_data));
       return 1;
     case HealthOrbitSectionToday:
+      rings_out[0] = prv_steps_ring(day, TODAY_STEPS_RING_OUTER, TODAY_RING_THICKNESS);
+      rings_out[1] = prv_sleep_ring(day, TODAY_SLEEP_RING_OUTER, TODAY_RING_THICKNESS,
+                                    false /* typical_tick */);
+      return 2;
     case HealthOrbitSectionCount:
       break;
   }
@@ -375,6 +368,20 @@ static void prv_draw_ring(GContext *ctx, GSize display, const OrbitRing *ring, u
   }
 }
 
+//! The date the section names the day \a days_ago days before today by, as "WED 25 NOV"
+static void prv_format_date(char *buffer, size_t size, HealthOrbitSection section, int days_ago) {
+  struct pbl_tm local_tm;
+  health_orbit_section_day_time(section, days_ago, &local_tm);
+  char weekday[8];
+  char month[8];
+  pbl_strftime_r(weekday, sizeof(weekday), "%a", &local_tm);
+  pbl_strftime_r(month, sizeof(month), "%b", &local_tm);
+  snprintf(buffer, size, "%s %d %s", weekday, local_tm.tm_mday, month);
+  for (char *c = buffer; *c; c++) {
+    *c = toupper((unsigned char)*c);
+  }
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Steps
 
@@ -382,13 +389,21 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
                            HealthData *health_data, void *i18n_owner) {
   const int16_t middle = display.h / 2;
   const int16_t dy = card->offset_y;
-  const int32_t steps = health_data_current_steps_get(health_data);
-  const int32_t typical_day = health_data_steps_get_cur_wday_average(health_data);
-  const int32_t typical_now = health_data_steps_get_current_average(health_data);
+  HealthDayData today;
+  const HealthDayData *day = prv_get_day(card, health_data, &today);
+  const int32_t steps = day->steps;
+  const int32_t typical_day = day->typical_steps;
+  const int32_t typical_now = day->typical_steps_by_now;
 
-  /// The title of the Steps card of the round Health app
-  health_orbit_draw_text(ctx, pbl_i18n_get("STEPS TODAY", i18n_owner),
-                         &health_orbit_font_gothic_14_bold, GColorLightGray,
+  char title[24];
+  if (day->days_ago) {
+    prv_format_date(title, sizeof(title), card->section, day->days_ago);
+  } else {
+    /// The title of the Steps card of the round Health app
+    strncpy(title, pbl_i18n_get("STEPS TODAY", i18n_owner), sizeof(title) - 1);
+    title[sizeof(title) - 1] = '\0';
+  }
+  health_orbit_draw_text(ctx, title, &health_orbit_font_gothic_14_bold, GColorLightGray,
                          health_orbit_middle_x(display, CARD_INNER_RADIUS, middle + CARD_TITLE_Y),
                          middle + CARD_TITLE_Y + dy);
 
@@ -428,7 +443,7 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
                 num_pill_runs, 5);
 
   char distance[HEALTH_WHOLE_AND_DECIMAL_LENGTH];
-  const int32_t meters = health_data_current_distance_meters_get(health_data);
+  const int32_t meters = day->distance_meters;
   if (meters > 0) {
     health_util_format_whole_and_decimal(distance, sizeof(distance), meters,
                                          health_util_get_distance_factor());
@@ -436,11 +451,10 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
     strncpy(distance, EN_DASH, sizeof(distance));
   }
   char active[12];
-  const int32_t active_minutes =
-      health_data_current_active_seconds_get(health_data) / PBL_SEC_PER_MIN;
+  const int32_t active_minutes = day->active_seconds / PBL_SEC_PER_MIN;
   snprintf(active, sizeof(active), "%" PRId32, active_minutes);
   char calories[12];
-  const int32_t kcal = health_data_current_calories_get(health_data);
+  const int32_t kcal = day->calories;
   if (kcal > 0) {
     snprintf(calories, sizeof(calories), "%" PRId32, kcal);
   } else {
@@ -462,20 +476,6 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Today
 
-//! The date \a days_ago days before today, as "WED 25 NOV"
-static void prv_format_date(char *buffer, size_t size, int days_ago) {
-  struct pbl_tm local_tm;
-  health_orbit_day_time(days_ago, &local_tm);
-  char weekday[8];
-  char month[8];
-  pbl_strftime_r(weekday, sizeof(weekday), "%a", &local_tm);
-  pbl_strftime_r(month, sizeof(month), "%b", &local_tm);
-  snprintf(buffer, size, "%s %d %s", weekday, local_tm.tm_mday, month);
-  for (char *c = buffer; *c; c++) {
-    *c = toupper((unsigned char)*c);
-  }
-}
-
 //! The Today card, or the overview of a day before today laid out as it, titled with its date
 static void prv_draw_today(GContext *ctx, GSize display, const HealthOrbitCard *card,
                            HealthData *health_data, void *i18n_owner) {
@@ -486,7 +486,7 @@ static void prv_draw_today(GContext *ctx, GSize display, const HealthOrbitCard *
   const HealthDayData *day = prv_get_day(card, health_data, &today);
 
   char date[24];
-  prv_format_date(date, sizeof(date), day->days_ago);
+  prv_format_date(date, sizeof(date), card->section, day->days_ago);
   health_orbit_draw_text(ctx, date, &health_orbit_font_gothic_14_bold, GColorLightGray,
                          health_orbit_middle_x(display, inner, middle + TODAY_DATE_Y),
                          middle + TODAY_DATE_Y + dy);
@@ -602,13 +602,24 @@ static void prv_draw_sleep(GContext *ctx, GSize display, const HealthOrbitCard *
                            HealthData *health_data, void *i18n_owner) {
   const int16_t middle = display.h / 2;
   const int16_t dy = card->offset_y;
-  const int32_t sleep = health_data_current_sleep_get(health_data);
-  const int32_t typical = health_data_sleep_get_cur_wday_average(health_data);
-  const int32_t deep = health_data_current_deep_sleep_get(health_data);
+  HealthDayData today;
+  const HealthDayData *day = prv_get_day(card, health_data, &today);
+  const int32_t sleep = day->sleep;
+  const int32_t typical = day->typical_sleep;
+  const int32_t deep = day->deep_sleep;
 
-  /// The title of the Sleep card of the round Health app
-  health_orbit_draw_text(ctx, pbl_i18n_get("LAST NIGHT", i18n_owner),
-                         &health_orbit_font_gothic_14_bold, GColorBabyBlueEyes,
+  char title[24];
+  if (day->days_ago) {
+    char date[24];
+    prv_format_date(date, sizeof(date), card->section, day->days_ago);
+    /// The title of the Sleep card of a night before last night, as "NIGHT OF TUE 24 NOV"
+    snprintf(title, sizeof(title), pbl_i18n_get("NIGHT OF %s", i18n_owner), date);
+  } else {
+    /// The title of the Sleep card of the round Health app
+    strncpy(title, pbl_i18n_get("LAST NIGHT", i18n_owner), sizeof(title) - 1);
+    title[sizeof(title) - 1] = '\0';
+  }
+  health_orbit_draw_text(ctx, title, &health_orbit_font_gothic_14_bold, GColorBabyBlueEyes,
                          health_orbit_middle_x(display, CARD_INNER_RADIUS, middle + CARD_TITLE_Y),
                          middle + CARD_TITLE_Y + dy);
 
@@ -616,8 +627,8 @@ static void prv_draw_sleep(GContext *ctx, GSize display, const HealthOrbitCard *
                           health_orbit_middle_x(display, CARD_INNER_RADIUS, middle + CARD_VALUE_Y),
                           middle + CARD_VALUE_Y + dy, i18n_owner);
 
-  const int32_t start = health_data_sleep_get_start_time(health_data);
-  const int32_t end = health_data_sleep_get_end_time(health_data);
+  const int32_t start = day->sleep_start;
+  const int32_t end = day->sleep_end;
   if (sleep > 0 && (start || end)) {
     char start_text[16];
     char end_text[16];
@@ -922,8 +933,13 @@ GColor health_orbit_section_bg_color(HealthOrbitSection section) {
   return (section == HealthOrbitSectionSleep) ? GColorOxfordBlue : GColorBlack;
 }
 
+void health_orbit_section_day_time(HealthOrbitSection section, int days_ago,
+                                   struct pbl_tm *tm_out) {
+  health_orbit_day_time((section == HealthOrbitSectionSleep) ? days_ago + 1 : days_ago, tm_out);
+}
+
 int health_orbit_card_get_num_bubbles(const HealthOrbitCard *card) {
-  return prv_is_day_card(card) ? 0 : HEALTH_ORBIT_CARD_MAX_BUBBLES;
+  return (card->section == HealthOrbitSectionToday) ? 0 : HEALTH_ORBIT_CARD_MAX_BUBBLES;
 }
 
 void health_orbit_card_init(HealthOrbitCard *card, HealthOrbitSection section,
@@ -961,11 +977,6 @@ void health_orbit_card_draw_content(GContext *ctx, const HealthOrbitCard *card,
                                     HealthData *health_data, void *i18n_owner) {
   const GSize display = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
   graphics_context_set_antialiased(ctx, true);
-  if (card->day) {
-    prv_draw_today(ctx, display, card, health_data, i18n_owner);
-    graphics_context_set_antialiased(ctx, false);
-    return;
-  }
   switch (card->section) {
     case HealthOrbitSectionSteps:
       prv_draw_steps(ctx, display, card, health_data, i18n_owner);
