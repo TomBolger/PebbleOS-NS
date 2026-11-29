@@ -64,3 +64,6 @@
 	path = third_party/sbc/libsbc
 	url = https://github.com/google/libsbc
 	shallow = true
+[submodule "third_party/pebble_keyboard/pebble-keyboard"]
+	path = third_party/pebble_keyboard/pebble-keyboard
+	url = https://github.com/TomBolger/pebble-keyboard.git
