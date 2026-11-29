@@ -66,29 +66,60 @@ typedef struct HealthOrbitWeekDay {
 } HealthOrbitWeekDay;
 
 typedef struct HealthOrbitWeek {
-  HealthOrbitWeekDay days[HEALTH_ORBIT_WEEK_NUM_ROWS];
-  //! What a full row is, the most of any day
+  //! The days on the rows drawn, from the day on the top row
+  HealthOrbitWeekDay days[HEALTH_ORBIT_WEEK_DRAWN_ROWS];
+  int first_day;
+  //! What a full row is, the most of any day of the list
   int32_t full;
   //! The day with the most, for the crown, or -1
   int best;
+  //! Average of the days of the week with data
+  int32_t average;
 } HealthOrbitWeek;
 
-//! The weekday the section names the day \a days_ago days before today by, as "Mon"
-static void prv_format_weekday(char *buffer, size_t size, HealthOrbitSection section,
-                               int days_ago) {
+//! The day the section names the day \a days_ago days before today by: its weekday, as "Mon", in
+//! the week, and before it its weekday and date, as "Mon 16", telling it from the same weekday of
+//! another week
+static void prv_format_day(char *buffer, size_t size, HealthOrbitSection section, int days_ago) {
   struct pbl_tm local_tm;
   health_orbit_section_day_time(section, days_ago, &local_tm);
-  pbl_strftime_r(buffer, size, "%a", &local_tm);
+  char weekday[8];
+  pbl_strftime_r(weekday, sizeof(weekday), "%a", &local_tm);
+  if (days_ago < HEALTH_ORBIT_WEEK_NUM_ROWS) {
+    strncpy(buffer, weekday, size);
+    buffer[size - 1] = '\0';
+  } else {
+    snprintf(buffer, size, "%s %d", weekday, local_tm.tm_mday);
+  }
 }
 
-static void prv_load_week(HealthOrbitSection section, HealthData *health_data,
+//! Loads the days on the rows from \a first_day, scaled to the most of any day of the list
+static void prv_load_week(HealthOrbitSection section, HealthData *health_data, int first_day,
                           HealthOrbitWeek *week, void *i18n_owner) {
-  *week = (HealthOrbitWeek){.best = -1};
+  *week = (HealthOrbitWeek){.first_day = first_day, .best = -1};
   const bool sleep = (section == HealthOrbitSectionSleep);
   const int32_t *values =
       sleep ? health_data_sleep_get(health_data) : health_data_steps_get(health_data);
-  for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
-    HealthOrbitWeekDay *day = &week->days[i];
+  int32_t sum = 0;
+  int count = 0;
+  for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_DAYS; i++) {
+    const int32_t value = PBL_MAX(values[i], 0);
+    if (value > week->full) {
+      week->full = value;
+      week->best = i;
+    }
+    if (i < HEALTH_ORBIT_WEEK_NUM_ROWS && value > 0) {
+      sum += value;
+      count++;
+    }
+  }
+  week->average = count ? (sum / count) : 0;
+  for (int row = 0; row < HEALTH_ORBIT_WEEK_DRAWN_ROWS; row++) {
+    const int i = first_day + row;
+    if (i < 0 || i >= HEALTH_ORBIT_WEEK_NUM_DAYS) {
+      continue;
+    }
+    HealthOrbitWeekDay *day = &week->days[row];
     day->value = PBL_MAX(values[i], 0);
     if (sleep) {
       day->spans = health_data_deep_sleep_spans_get(health_data, i);
@@ -102,7 +133,7 @@ static void prv_load_week(HealthOrbitSection section, HealthData *health_data,
               sleep ? pbl_i18n_get("Last night", i18n_owner) : pbl_i18n_get("Today", i18n_owner),
               sizeof(day->label) - 1);
     } else {
-      prv_format_weekday(day->label, sizeof(day->label), section, i);
+      prv_format_day(day->label, sizeof(day->label), section, i);
     }
     if (day->value <= 0) {
       strncpy(day->value_text, EN_DASH, sizeof(day->value_text));
@@ -114,24 +145,7 @@ static void prv_load_week(HealthOrbitSection section, HealthData *health_data,
     } else {
       health_orbit_format_count(day->value_text, sizeof(day->value_text), day->value);
     }
-    if (day->value > week->full) {
-      week->full = day->value;
-      week->best = i;
-    }
   }
-}
-
-//! Average of the days with data
-static int32_t prv_average(const HealthOrbitWeek *week) {
-  int32_t sum = 0;
-  int count = 0;
-  for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
-    if (week->days[i].value > 0) {
-      sum += week->days[i].value;
-      count++;
-    }
-  }
-  return count ? (sum / count) : 0;
 }
 
 static void prv_fill_round_rect(GContext *ctx, GRect box, int16_t radius, GColor color) {
@@ -141,9 +155,10 @@ static void prv_fill_round_rect(GContext *ctx, GRect box, int16_t radius, GColor
 }
 
 static void prv_draw_row(GContext *ctx, const HealthOrbitWeekStyle *style,
-                         const HealthOrbitWeek *week, int index, const MenuRoundShape *pill,
+                         const HealthOrbitWeek *week, int row, const MenuRoundShape *pill,
                          GDrawCommandImage *crown) {
-  const HealthOrbitWeekDay *day = &week->days[index];
+  const HealthOrbitWeekDay *day = &week->days[row];
+  const int index = week->first_day + row;
   const GRect box = pill->box;
   const int16_t h = box.size.h;
   prv_fill_round_rect(ctx, box, pill->radius, style->track);
@@ -197,7 +212,7 @@ static void prv_draw_header(GContext *ctx, HealthOrbitSection section, HealthDat
                             int16_t offset_y, void *i18n_owner) {
   const bool sleep = (section == HealthOrbitSectionSleep);
   const int32_t values[] = {
-    prv_average(week),
+    week->average,
     sleep ? health_data_sleep_get_cur_wday_average(health_data)
           : health_data_steps_get_monthly_average(health_data),
   };
@@ -247,22 +262,29 @@ void health_orbit_week_get_rest_rows(MenuRoundShape rows_out[HEALTH_ORBIT_WEEK_N
 }
 
 void health_orbit_week_draw(GContext *ctx, HealthOrbitSection section, HealthData *health_data,
-                            const MenuRoundShape rows[HEALTH_ORBIT_WEEK_NUM_ROWS],
-                            int16_t header_offset_y, const MenuRoundShape *highlight,
-                            GDrawCommandImage *crown, void *i18n_owner) {
+                            int first_day, const MenuRoundShape rows[HEALTH_ORBIT_WEEK_DRAWN_ROWS],
+                            const GRect *rows_clip, int16_t header_offset_y,
+                            const MenuRoundShape *highlight, GDrawCommandImage *crown,
+                            void *i18n_owner) {
   const HealthOrbitWeekStyle *style =
       (section == HealthOrbitSectionSleep) ? &s_sleep_style : &s_steps_style;
   HealthOrbitWeek week;
-  prv_load_week(section, health_data, &week, i18n_owner);
+  prv_load_week(section, health_data, first_day, &week, i18n_owner);
   graphics_context_set_antialiased(ctx, true);
   prv_draw_header(ctx, section, health_data, &week, style, header_offset_y, i18n_owner);
+  const GDrawState state = graphics_context_get_drawing_state(ctx);
+  if (rows_clip) {
+    health_orbit_clip(ctx, *rows_clip);
+  }
   // The oldest first, so a row coming out of the notch passes under the rows already out
-  for (int i = HEALTH_ORBIT_WEEK_NUM_ROWS - 1; i >= 0; i--) {
-    if (rows[i].box.size.w > 0) {
+  for (int i = HEALTH_ORBIT_WEEK_DRAWN_ROWS - 1; i >= 0; i--) {
+    const int day = first_day + i;
+    if (rows[i].box.size.w > 0 && day >= 0 && day < HEALTH_ORBIT_WEEK_NUM_DAYS) {
       prv_draw_row(ctx, style, &week, i, &rows[i],
                    (section == HealthOrbitSectionSteps) ? crown : nullptr);
     }
   }
+  graphics_context_set_drawing_state(ctx, state);
   // The outline round the selected day, over the rows wherever it is on its way between them
   if (highlight && highlight->box.size.w > 0) {
     health_orbit_fill_outline(ctx, highlight->box, highlight->radius, OUTLINE_WIDTH, GColorWhite);
