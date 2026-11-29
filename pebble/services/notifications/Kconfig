@@ -33,8 +33,9 @@ config NOTIFICATION_MIRROR
 
       Say n for a phone app that sends notifications one at a time
       without sections, such as the stock Core app: they are then listed
-      newest first, stacked as Group by says while Grouping is on, and
-      the watch sends no sync checks.
+      newest first, stacked as Group by says while Grouping is on,
+      clearing them clears the watch only, and the watch sends no sync
+      checks.
 
 config NOTIFICATION_TEXT_BLOCK
     bool "Read round notifications in a block of one width"
