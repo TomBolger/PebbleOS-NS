@@ -4,8 +4,11 @@
 #include "fake_pfs.h"
 #include "test_workout_app_includes.h"
 
+#include <pbl/services/activity/activity_private.h>
+
 #include <apps/system/workout/summary.h>
 #include <apps/system/workout/utils.h>
+#include <popups/health_tracking_ui.h>
 
 // Fakes
 /////////////////////
@@ -16,6 +19,23 @@ uint16_t time_ms(time_t *tloc, uint16_t *out_ms) {
 
 bool workout_service_is_workout_type_supported(ActivitySessionType type) {
   return true;
+}
+
+// Stubs
+/////////////////////
+
+bool activity_is_hrm_present(void) {
+  return false;
+}
+
+uint8_t activity_prefs_get_workout_app_opened_version(void) {
+  return 0;
+}
+
+void activity_prefs_set_workout_app_opened_version(uint8_t version) {
+}
+
+void health_tracking_ui_show_message(uint32_t res_id, const char *text, bool show_action_bar) {
 }
 
 // Setup and Teardown

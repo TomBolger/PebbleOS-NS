@@ -29,11 +29,6 @@
 #include <resource/resource_ids.auto.h>
 #include <shell/system_app_ids.auto.h>
 
-// Workout app versions
-// 0: Invalid (app was never opened)
-// 1: Initial version
-#define CURRENT_WORKOUT_APP_VERSION 1
-
 typedef struct WorkoutAppData {
   WorkoutSummaryWindow *summary_window;
   WorkoutActiveWindow *active_window;
@@ -211,16 +206,7 @@ static void prv_init(void) {
     return;
   }
 
-  if (activity_is_hrm_present() &&
-      activity_prefs_get_workout_app_opened_version() != CURRENT_WORKOUT_APP_VERSION) {
-    /// Workout app first use text
-    static const char *msg = pbl_i18n_noop(
-        "Wear your watch snug and 2 fingers' width above "
-        "your wrist bone for best results.");
-    health_tracking_ui_show_message(RESOURCE_ID_WORKOUT_APP_HR_PULSE_TINY, msg, true);
-  }
-
-  activity_prefs_set_workout_app_opened_version(CURRENT_WORKOUT_APP_VERSION);
+  workout_utils_note_app_opened();
 
   WorkoutAppData *data = app_zalloc_check(sizeof(WorkoutAppData));
   app_state_set_user_data(data);
