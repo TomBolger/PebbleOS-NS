@@ -49,7 +49,8 @@ typedef struct HealthData {
   uint8_t walks_read;                       //!< Bit per day of those read
   time_t walks_midnight;                    //!< Today's midnight when they were read
   int32_t walks_steps;                      //!< Today's steps when its walks were read
-  HealthSpans deep_sleep_spans;             //!< Deep sleep of last night
+  HealthSpans deep_sleep_spans[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep of the nights of sleep_data
+  time_t deep_sleep_midnight; //!< Today's midnight when the nights before last were read
 #endif
 
   int32_t hr_zone1_minutes;
@@ -69,10 +70,3 @@ void health_data_spans_add(HealthSpans *spans, int32_t from, int32_t to);
 //! @param[out] walks_out Each walk or run, from the day's steps before it to those by its end
 void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, int32_t day_steps,
                             HealthSpans *walks_out);
-
-//! Finds the deep sleep in a night's sessions, in minutes of its sleep
-//! @param sessions The night's sessions, its sleep and deep sleep
-//! @param num_sessions Number of \a sessions
-//! @param[out] deep_out Each deep sleep, from the minutes slept before it to those by its end
-void health_data_find_deep_sleep(const ActivitySession *sessions, uint32_t num_sessions,
-                                 HealthSpans *deep_out);
