@@ -113,6 +113,8 @@ typedef struct TimelineActionMenu {
   ActionMenuDidCloseCb did_close;
   TimelineActionsDismissedHandler dismissed;
   void *dismissed_context;
+  //! Where a reply being dictated or typed keeps this menu, cleared if the menu closes first
+  ActionMenu **reply_menu;
 } TimelineActionMenu;
 
 static void prv_subscribe_to_action_results_and_timeouts(ActionResultData *data,
@@ -144,6 +146,29 @@ static WindowStack *prv_get_window_stack(ActionResultData *data) {
   return window_manager_get_window_stack(prv_has_response_window(data) ? ModalPriorityVoice
                                                                        : ModalPriorityNotification);
 }
+
+#if defined(CONFIG_MIC) || defined(CONFIG_PEBBLE_KEYBOARD)
+//! Has the menu tell a reply that keeps it when it closes, as it may while the reply is open: its
+//! window can go, such as the notification popup's when the phone removes the notification
+static void prv_watch_reply_menu(TimelineActionMenu *timeline_action_menu,
+                                 ActionMenu **reply_menu) {
+  timeline_action_menu->reply_menu = reply_menu;
+}
+
+//! The reply is over: its menu, if still open, need not tell it any more
+static void prv_unwatch_reply_menu(ActionMenu *action_menu) {
+  if (action_menu) {
+    TimelineActionMenu *timeline_action_menu = action_menu_get_context(action_menu);
+    timeline_action_menu->reply_menu = nullptr;
+  }
+}
+
+static void prv_unfreeze_reply_menu(ActionMenu *action_menu) {
+  if (action_menu) {
+    action_menu_unfreeze(action_menu);
+  }
+}
+#endif
 
 static void prv_cleanup_voice_data(VoiceResponseData *data) {
   event_service_client_unsubscribe(&data->event_service_info);
@@ -867,11 +892,12 @@ static void prv_handle_voice_transcription_result(PebbleEvent *e, void *context)
   DictationSessionStatus status = e->dictation.result;
   char *transcription = e->dictation.text;
   VoiceResponseData *data = context;
+  prv_unwatch_reply_menu(data->action_menu);
 
   if (status == DictationSessionStatusSuccess) {
     prv_invoke_voice_response(data, transcription);
   } else {
-    action_menu_unfreeze(data->action_menu);
+    prv_unfreeze_reply_menu(data->action_menu);
     // TODO: [AS] set reply as selected option
     prv_cleanup_voice_data(data);
   }
@@ -897,6 +923,7 @@ static void prv_start_voice_reply(ActionMenu *action_menu, const ActionMenuItem 
     .voice_window = voice_window_create(nullptr, 0, VoiceEndpointSessionTypeDictation),
   };
   PBL_ASSERTN(data->voice_window);
+  prv_watch_reply_menu(timeline_action_menu, &data->action_menu);
 
   data->event_service_info = (EventServiceInfo){
     .type = PEBBLE_DICTATION_EVENT,
@@ -921,6 +948,7 @@ static bool prv_keyboard_submit(const char *text, void *context) {
     return false;
   }
   strcpy(data->text, text);
+  prv_unwatch_reply_menu(data->action_menu);
 
   ActionMenuItem item = {
     .label = data->text,
@@ -933,7 +961,7 @@ static bool prv_keyboard_submit(const char *text, void *context) {
   if (action_result) {
     action_result->keyboard_data = data;
   } else {
-    action_menu_unfreeze(data->action_menu);
+    prv_unfreeze_reply_menu(data->action_menu);
     prv_cleanup_keyboard_data(data);
   }
   return true;
@@ -941,12 +969,13 @@ static bool prv_keyboard_submit(const char *text, void *context) {
 
 static void prv_keyboard_cancel(void *context) {
   KeyboardResponseData *data = context;
-  action_menu_unfreeze(data->action_menu);
+  prv_unwatch_reply_menu(data->action_menu);
+  prv_unfreeze_reply_menu(data->action_menu);
   prv_cleanup_keyboard_data(data);
 }
 
-static void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuItem *item,
-                                     void *context) {
+PBL_T_STATIC void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuItem *item,
+                                           void *context) {
   TimelineActionMenu *timeline_action_menu = context;
   action_menu_freeze(action_menu);
 
@@ -960,6 +989,7 @@ static void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuIt
     .item = timeline_item_copy(timeline_action_menu->item),
   };
   PBL_ASSERTN(data->item);
+  prv_watch_reply_menu(timeline_action_menu, &data->action_menu);
 
   const KeyboardConfig config = {
     /// Title above the reply typed on the touch keyboard
@@ -1233,6 +1263,9 @@ static void prv_timeline_action_menu_did_close(ActionMenu *action_menu, const Ac
   }
   if (timeline_action_menu->action_result) {
     timeline_action_menu->action_result->action_menu = nullptr;
+  }
+  if (timeline_action_menu->reply_menu) {
+    *timeline_action_menu->reply_menu = nullptr;
   }
   prv_cleanup_action_menu(action_menu);
   applib_free(timeline_action_menu);
