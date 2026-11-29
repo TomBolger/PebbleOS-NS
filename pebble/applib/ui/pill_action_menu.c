@@ -85,7 +85,6 @@ typedef struct PillActionMenu {
   ActionMenu *action_menu;
   Window *window;
   Layer layer;
-  bool open;
   bool closing;
   //! Closing from all the way open, it lands with the bounce it opened with
   bool closing_bounces;
@@ -199,7 +198,7 @@ static uint16_t prv_row_count(PillActionMenu *menu) {
 }
 
 static bool prv_accepts_input(PillActionMenu *menu) {
-  return menu->open && !menu->closing && !action_menu_is_frozen(menu->action_menu);
+  return !menu->closing && !action_menu_is_frozen(menu->action_menu);
 }
 
 static MenuRoundShape prv_bubble(void) {
@@ -1166,7 +1165,6 @@ static ActionMenu *prv_open(const PillActionMenu *setup, WindowStack *window_sta
   }
   Window *window = menu->window;
   menu->action_menu = action_menu;
-  menu->open = true;
   menu->window_click_config = window->click_config_provider;
   menu->window_click_context = window->click_config_context;
   menu->window_overrides_back = window->overrides_back_button;
