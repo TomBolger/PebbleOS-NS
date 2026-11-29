@@ -2078,6 +2078,7 @@ void test_health_orbit_view__render_steps_week_scrolling(void) {
     prv_rest(s_view);
   }
   prv_up_down(s_view, true /* down */);
+  s_view->selection_travel = HEALTH_WEEK_ROW_PITCH / 2;
   s_view->list_scroll = s_view->list_top_from * HEALTH_WEEK_ROW_PITCH + HEALTH_WEEK_ROW_PITCH / 2;
   window_render(&s_view->window, &s_ctx);
   // Nothing of a row shows above the first row's place, nor below the last's
@@ -2087,6 +2088,45 @@ void test_health_orbit_view__render_steps_week_scrolling(void) {
   cl_assert(gcolor_equal(
       prv_pixel(x, HEALTH_WEEK_ROW_TOP + HEALTH_ORBIT_WEEK_NUM_ROWS * HEALTH_WEEK_ROW_PITCH), bg));
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+//! Where the selection's outline is, as far as the transition is: \a moved of its move a row and
+//! \a scrolled of the days' scroll a row, the way they go
+static int16_t prv_outline_y_scrolling(int16_t moved, int16_t scrolled) {
+  const int sign = s_view->week_selection - s_view->selection_from;
+  s_view->selection_travel = sign * moved;
+  s_view->list_scroll = s_view->list_top_from * HEALTH_WEEK_ROW_PITCH + sign * scrolled;
+  MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1];
+  prv_get_week_rows(s_view, rows);
+  const MenuRoundShape outline = prv_selection_pill(s_view, rows);
+  return outline.box.origin.y;
+}
+
+void test_health_orbit_view__week_outline_leads_the_days_the_way_they_scroll(void) {
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view);
+  for (int i = 0; i < 5; i++) {
+    prv_up_down(s_view, true /* down */);
+    prv_rest(s_view);
+  }
+  MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1];
+  prv_get_week_rows(s_view, rows);
+  const int16_t middle = rows[HEALTH_WEEK_EDGE_ROWS].box.origin.y;
+  // Down: the days scroll up after the outline, which goes down ahead of them and comes back
+  prv_up_down(s_view, true /* down */);
+  cl_assert(s_view->list_top != s_view->list_top_from);
+  cl_assert_equal_i(s_last_transition_ms, SLIDE_MS + ROWS_FOLLOW_DELAY);
+  const int16_t down_y = prv_outline_y_scrolling(HEALTH_WEEK_ROW_PITCH * 3 / 4, 4);
+  cl_assert(down_y > middle + 4);
+  cl_assert_equal_i(prv_outline_y_scrolling(HEALTH_WEEK_ROW_PITCH, HEALTH_WEEK_ROW_PITCH), middle);
+  prv_rest(s_view);
+  // Up: the other way
+  prv_up_down(s_view, false /* down */);
+  cl_assert(s_view->list_top != s_view->list_top_from);
+  const int16_t up_y = prv_outline_y_scrolling(HEALTH_WEEK_ROW_PITCH * 3 / 4, 4);
+  cl_assert(up_y < middle - 4);
+  cl_assert_equal_i(prv_outline_y_scrolling(HEALTH_WEEK_ROW_PITCH, HEALTH_WEEK_ROW_PITCH), middle);
 }
 
 //! Checks the step Up or Down took, held, is done before the next: its animations all end within
