@@ -254,7 +254,28 @@ typedef enum {
   ActivitySettingsKeyHeartRateZone2Minutes,
   /** Minutes in heart rate zone 3 today (@ref ActivityScalarStore). */
   ActivitySettingsKeyHeartRateZone3Minutes,
+  /**
+   * First key of the deep sleep of past nights (@ref ActivitySettingsSleepDeepSpans), one key a
+   * night: the night of day index d is at First + d % @ref ACTIVITY_HISTORY_DAYS.
+   */
+  ActivitySettingsKeySleepDeepSpansFirst,
+  /** Last key of the deep sleep of past nights. */
+  ActivitySettingsKeySleepDeepSpansLast =
+      ActivitySettingsKeySleepDeepSpansFirst + ACTIVITY_HISTORY_DAYS - 1,
 } ActivitySettingsKey;
+
+/**
+ * @brief Deep sleep of a past night, as stored in the settings file.
+ *
+ * Written once, as the night's sessions are pruned. A record of another size is of another format
+ * and is ignored, as is one of another day than its key is read for.
+ */
+typedef struct {
+  /** Day index (time_util_get_day()) of the day the night ended on. */
+  uint16_t day;
+  /** The night's deep sleep. */
+  ActivitySleepDeepSpans spans;
+} ActivitySettingsSleepDeepSpans;
 
 /**
  * @brief Today's step metrics.
@@ -687,6 +708,16 @@ time_t activity_sessions_prv_get_sleep_window_start_utc(time_t now_utc);
  */
 void activity_sessions_prv_get_sleep_bounds_utc(time_t now_utc, time_t *enter_utc,
                                                 time_t *exit_utc);
+
+/**
+ * @brief Keep the deep sleep of the nights before today that the sessions have.
+ *
+ * Call before the sessions are pruned. Writes each such night once.
+ *
+ * @param file Activity settings file.
+ * @param utc_now Current UTC time.
+ */
+void activity_sessions_prv_store_past_nights(struct pbl_settings_file *file, time_t utc_now);
 
 /**
  * @brief Remove sessions older than today or in the future.
