@@ -6,6 +6,7 @@
 #include <pbl/fs/fs.h>
 #include <pbl/services/notifications/alerts_preferences_private.h>
 #include <pbl/settings/settings.h>
+#include <pbl/util/size.h>
 #include <pbl/util/units.h>
 
 #include <clar.h>
@@ -47,10 +48,21 @@ static bool prv_notification_text_size_stored(void) {
   return exists;
 }
 
-void test_alerts_preferences__initialize(void) {
+static void prv_format(void) {
   fake_spi_flash_init(0, 0x1000000);
   fake_pfs_mount();
   pbl_fs_format("/");
+}
+
+void test_alerts_preferences__initialize(void) {
+  prv_format();
+  // Preferences without a stored value keep what they had: put the grouping ones back to their
+  // defaults, then drop what that stored
+  alerts_preferences_init();
+  alerts_preferences_set_notification_grouping(true);
+  alerts_preferences_set_notification_grouping_range(NotificationGroupingRange_Never);
+  alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
+  prv_format();
 }
 
 void test_alerts_preferences__cleanup(void) {
@@ -113,6 +125,7 @@ void test_alerts_preferences__window_timeout_keeps_valid_values(void) {
             NOTIF_WINDOW_TIMEOUT_INFINITE);
 }
 
+#define PREF_KEY_NOTIF_GROUPING       "notifGrouping"
 #define PREF_KEY_NOTIF_GROUP_BY_APP   "notifGroupByApp"
 #define PREF_KEY_NOTIF_GROUPING_RANGE "notifGroupingRange"
 
@@ -121,16 +134,94 @@ static void prv_set_group_by_app(bool enable) {
           strlen(PREF_KEY_NOTIF_GROUP_BY_APP), &enable, sizeof(enable));
 }
 
+static void prv_set_grouping(bool enable) {
+  prv_set(NOTIF_PREFS_FILE_NAME, NOTIF_PREFS_FILE_LEN, PREF_KEY_NOTIF_GROUPING,
+          strlen(PREF_KEY_NOTIF_GROUPING), &enable, sizeof(enable));
+}
+
 static void prv_set_grouping_range(NotificationGroupingRange range) {
   prv_set(NOTIF_PREFS_FILE_NAME, NOTIF_PREFS_FILE_LEN, PREF_KEY_NOTIF_GROUPING_RANGE,
           strlen(PREF_KEY_NOTIF_GROUPING_RANGE), &range, sizeof(range));
 }
 
+static NotificationGroupingRange prv_stored_grouping_range(void) {
+  struct pbl_settings_file file = {};
+  cl_assert_equal_i(pbl_settings_open(&file, NOTIF_PREFS_FILE_NAME, NOTIF_PREFS_FILE_LEN), 0);
+  NotificationGroupingRange range = NotificationGroupingRangeCount;
+  cl_assert_equal_i(pbl_settings_get_len(&file, PREF_KEY_NOTIF_GROUPING_RANGE,
+                                         strlen(PREF_KEY_NOTIF_GROUPING_RANGE)),
+                    sizeof(range));
+  cl_assert_equal_i(pbl_settings_get(&file, PREF_KEY_NOTIF_GROUPING_RANGE,
+                                     strlen(PREF_KEY_NOTIF_GROUPING_RANGE), &range, sizeof(range)),
+                    0);
+  pbl_settings_close(&file);
+  return range;
+}
+
 void test_alerts_preferences__group_by_defaults_to_app(void) {
-  prv_set_grouping_range(NotificationGroupingRange_Never);
   alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
   cl_assert(alerts_preferences_get_notification_group_by_app());
+  cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
+                    NotificationGroupingRange_Never);
+}
+
+// Stock's Group by Sender stored values keep their meaning: Never lists notifications one by one,
+// a range groups them by sender within it
+void test_alerts_preferences__stock_grouping_range_never(void) {
+  prv_set_grouping_range(NotificationGroupingRange_Never);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
+                    NotificationGroupingRange_Never);
+
+  // Turning Grouping on afterwards is kept, and stacks by app
+  alerts_preferences_set_notification_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+}
+
+void test_alerts_preferences__stock_grouping_ranges(void) {
+  const NotificationGroupingRange ranges[] = {
+    NotificationGroupingRange_OneDay,
+    NotificationGroupingRange_OneWeek,
+    NotificationGroupingRange_All,
+  };
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(ranges); i++) {
+    test_alerts_preferences__initialize();
+    prv_set_grouping_range(ranges[i]);
+    alerts_preferences_init();
+    cl_assert(alerts_preferences_get_notification_grouping());
+    cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
+    cl_assert(!alerts_preferences_get_notification_group_by_app());
+    cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(), ranges[i]);
+  }
+}
+
+// Choosing a range stores it as stock does, under the same key, with the same values
+void test_alerts_preferences__grouping_range_set(void) {
+  alerts_preferences_init();
+  alerts_preferences_set_notification_group_by(NotificationGroupBy_Sender);
+  cl_assert_equal_i(prv_stored_grouping_range(), NotificationGroupingRange_All);
+
+  alerts_preferences_set_notification_grouping_range(NotificationGroupingRange_OneDay);
+  cl_assert_equal_i(prv_stored_grouping_range(), 1);
+  alerts_preferences_set_notification_grouping_range(NotificationGroupingRange_OneWeek);
+  cl_assert_equal_i(prv_stored_grouping_range(), 2);
+  alerts_preferences_init();
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
+  cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
+                    NotificationGroupingRange_OneWeek);
+
+  // App keeps the range for a later return to Sender
+  alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
+  alerts_preferences_init();
+  cl_assert_equal_i(prv_stored_grouping_range(), NotificationGroupingRange_OneWeek);
+  alerts_preferences_set_notification_group_by(NotificationGroupBy_Sender);
+  cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
+                    NotificationGroupingRange_OneWeek);
 }
 
 // A Group by Sender range chosen before Group by existed keeps grouping by sender
@@ -151,10 +242,61 @@ void test_alerts_preferences__group_by_reads_stored_app(void) {
   prv_set_group_by_app(false);
   alerts_preferences_init();
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
+}
+
+void test_alerts_preferences__grouping_defaults_to_on(void) {
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+void test_alerts_preferences__grouping_reads_stored(void) {
+  prv_set_grouping(false);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+void test_alerts_preferences__grouping_set(void) {
+  alerts_preferences_init();
+  alerts_preferences_set_notification_grouping(false);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+  alerts_preferences_set_notification_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+}
+
+// Group by Off, before Grouping replaced it, stored no app and no sender range
+void test_alerts_preferences__group_by_off_becomes_grouping_off(void) {
+  prv_set_group_by_app(false);
+  prv_set_grouping_range(NotificationGroupingRange_Never);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+
+  // Once Grouping is stored, it is not migrated again, and stacks by app as Group by says
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+  cl_assert(alerts_preferences_get_notification_group_by_app());
+}
+
+// A sender range cleared later, as the phone does to stop grouping by sender, stacks by app
+void test_alerts_preferences__group_by_app_without_sender_range(void) {
+  prv_set_group_by_app(false);
+  prv_set_grouping_range(NotificationGroupingRange_OneDay);
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_group_by_app());
 
   prv_set_grouping_range(NotificationGroupingRange_Never);
   alerts_preferences_init();
-  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Off);
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+  cl_assert(alerts_preferences_get_notification_group_by_app());
 }
 
 void test_alerts_preferences__group_by_set(void) {
@@ -166,11 +308,6 @@ void test_alerts_preferences__group_by_set(void) {
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Sender);
   cl_assert_equal_i(alerts_preferences_get_notification_grouping_range(),
                     NotificationGroupingRange_All);
-
-  alerts_preferences_set_notification_group_by(NotificationGroupBy_Off);
-  alerts_preferences_init();
-  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_Off);
-  cl_assert(!alerts_preferences_get_notification_group_by_app());
 
   alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
   alerts_preferences_init();
