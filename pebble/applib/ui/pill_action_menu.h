@@ -16,8 +16,9 @@
 //!   the card slides out to the left (pill_action_menu_open_from_banner).
 //! Closing plays the opening backwards. The rows are the items of a hosted ActionMenu (see
 //! action_menu_open_hosted), so actions run through the usual ActionMenu callbacks; submenus
-//! replace the rows in place. Closing the ActionMenu without animation while it closes animated
-//! ends that at once.
+//! replace the rows in place. Levels that are not ActionMenuLevelDisplayModeWide are a grid,
+//! three to a row. Closing the ActionMenu without animation while it closes animated ends that at
+//! once.
 
 #include <stdint.h>
 
