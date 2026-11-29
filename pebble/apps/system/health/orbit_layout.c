@@ -183,7 +183,18 @@ static bool prv_pill(GSize display, int16_t center_y, int16_t height, MenuRoundS
 }
 
 bool health_orbit_week_row(GSize display, int index, MenuRoundShape *pill) {
-  return prv_pill(display, health_orbit_week_row_center_y(index), HEALTH_WEEK_ROW_HEIGHT, pill);
+  return health_orbit_week_row_scrolled(display, index, 0, pill);
+}
+
+bool health_orbit_week_row_scrolled(GSize display, int index, int16_t scroll,
+                                    MenuRoundShape *pill) {
+  return prv_pill(display, health_orbit_week_row_center_y(index) - scroll, HEALTH_WEEK_ROW_HEIGHT,
+                  pill);
+}
+
+int health_orbit_week_top_day(int selected, int num_days) {
+  return menu_round_list_scroll(PBL_MAX(selected, 0), PBL_MAX(num_days, 0), 1,
+                                HEALTH_WEEK_EDGE_ROWS);
 }
 
 GPoint health_orbit_workout_button_center(GSize display, bool down) {
