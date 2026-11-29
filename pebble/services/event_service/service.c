@@ -113,6 +113,11 @@ void event_service_subscribe_from_kernel_main(PebbleSubscriptionEvent *subscript
   prv_event_service_subscribe(subscription);
 }
 
+void event_service_unsubscribe_from_kernel_main(PebbleSubscriptionEvent *subscription) {
+  PBL_ASSERT_TASK(PebbleTask_KernelMain);
+  prv_event_service_unsubscribe(subscription);
+}
+
 static bool prv_event_service_send_event(struct pbl_msgq *queue, PebbleEvent *e) {
   PBL_ASSERTN(queue != nullptr);
   bool success = (pbl_msgq_put(queue, e, PBL_NO_WAIT) == 0);
