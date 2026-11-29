@@ -40,8 +40,8 @@ bool PBL_WEAK alerts_preferences_get_notification_group_by_app(void) {
   return false;
 }
 
-bool PBL_WEAK alerts_preferences_get_notification_sections(void) {
-  return false;
+bool PBL_WEAK alerts_preferences_get_notification_grouping(void) {
+  return true;
 }
 
 uint8_t PBL_WEAK alerts_preferences_get_notification_collapsed_sections(void) {
