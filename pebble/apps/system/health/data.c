@@ -164,34 +164,6 @@ void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, i
   }
 }
 
-//! Minutes of a night's sleep before \a utc
-static int32_t prv_minutes_slept_by(const ActivitySession *sessions, uint32_t num_sessions,
-                                    time_t utc) {
-  int32_t seconds = 0;
-  for (uint32_t i = 0; i < num_sessions; i++) {
-    const ActivitySession *session = &sessions[i];
-    if (session->type == ActivitySessionType_Sleep || session->type == ActivitySessionType_Nap) {
-      seconds += PBL_CLAMP(utc - session->start_utc, 0, session->length_min * PBL_SEC_PER_MIN);
-    }
-  }
-  return seconds / PBL_SEC_PER_MIN;
-}
-
-void health_data_find_deep_sleep(const ActivitySession *sessions, uint32_t num_sessions,
-                                 HealthSpans *deep_out) {
-  *deep_out = (HealthSpans){};
-  for (uint32_t i = 0; i < num_sessions; i++) {
-    const ActivitySession *session = &sessions[i];
-    if (session->type == ActivitySessionType_RestfulSleep ||
-        session->type == ActivitySessionType_RestfulNap) {
-      const time_t end_utc = session->start_utc + session->length_min * PBL_SEC_PER_MIN;
-      health_data_spans_add(deep_out,
-                            prv_minutes_slept_by(sessions, num_sessions, session->start_utc),
-                            prv_minutes_slept_by(sessions, num_sessions, end_utc));
-    }
-  }
-}
-
 //! Noon of the day \a days_ago days before today, half a day from its midnights whichever way the
 //! clock changed since, for the day's date and weekday: now less whole days can be a day off
 static time_t prv_day_noon(int days_ago) {
@@ -265,8 +237,30 @@ const HealthSpans *health_data_walks_get(HealthData *health_data, int days_ago) 
   return &health_data->walks[days_ago];
 }
 
-const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data) {
-  return &health_data->deep_sleep_spans;
+const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago) {
+  if (days_ago < 0 || days_ago >= HEALTH_DATA_NUM_DAYS) {
+    return nullptr;
+  }
+  return &health_data->deep_sleep_spans[days_ago];
+}
+
+//! Reads when the deep sleep of the nights with sleep came, as far as the watch has kept it
+static PBL_NOINLINE void prv_read_deep_sleep(HealthData *health_data) {
+  memset(health_data->deep_sleep_spans, 0, sizeof(health_data->deep_sleep_spans));
+  ActivitySleepDeepSpans *nights = app_malloc(sizeof(*nights) * HEALTH_DATA_NUM_DAYS);
+  if (!nights) {
+    return;
+  }
+  if (activity_get_sleep_deep_spans(HEALTH_DATA_NUM_DAYS, nights)) {
+    for (int i = 0; i < HEALTH_DATA_NUM_DAYS; i++) {
+      for (int j = 0; health_data->sleep_data[i] > 0 && j < ACTIVITY_SLEEP_DEEP_SPANS_MAX; j++) {
+        const ActivitySleepDeepSpan *span = &nights[i].spans[j];
+        health_data_spans_add(&health_data->deep_sleep_spans[i], span->start_min,
+                              span->start_min + span->length_min);
+      }
+    }
+  }
+  app_free(nights);
 }
 #endif
 
@@ -351,13 +345,7 @@ void health_data_update(HealthData *health_data) {
   }
 
 #if PBL_ROUND
-  // Deep sleep is only drawn where it happened in the night the sessions are of
-  if (health_data->sleep_data[0] > 0) {
-    health_data_find_deep_sleep(health_data->activity_sessions, health_data->num_activity_sessions,
-                                &health_data->deep_sleep_spans);
-  } else {
-    health_data->deep_sleep_spans = (HealthSpans){};
-  }
+  prv_read_deep_sleep(health_data);
   health_data_update_walks(health_data);
 #endif
 
@@ -569,9 +557,7 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
     if (health_data->walks_read & 1) {
       day_out->walks = health_data->walks[0];
     }
-    if (health_data->sleep_data[0] > 0) {
-      day_out->deep_sleep_spans = health_data->deep_sleep_spans;
-    }
+    day_out->deep_sleep_spans = health_data->deep_sleep_spans[0];
 #endif
     return;
   }
@@ -583,8 +569,8 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
   };
   prv_load_past_day(day_out);
 #if PBL_ROUND
-  // The minute file holds under a week of minutes, so only the days of the week can have walks.
-  // The sessions of the nights before last night are gone, so their deep sleep has no times.
+  day_out->deep_sleep_spans = health_data->deep_sleep_spans[days_ago];
+  // The minute file holds under a week of minutes, so only the days of the week can have walks
   if (days_ago < HEALTH_DATA_WALK_DAYS) {
     prv_check_walks_day(health_data);
     prv_read_week_day_walks(health_data, days_ago);
