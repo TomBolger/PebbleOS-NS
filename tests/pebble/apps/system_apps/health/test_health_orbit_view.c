@@ -59,10 +59,36 @@ static int32_t prv_active_seconds_on(int day) {
   return s_active_minutes_history[day % PBL_DAY_PER_WEEK] * PBL_SEC_PER_MIN;
 }
 
+//! Whether the watch was worn to bed last night, otherwise only the night before has sleep
+static bool s_slept_last_night;
+
+//! The sleep of the nights ending today and each day before it, and their deep sleep
+static int32_t prv_sleep_on(int day) {
+  static const int32_t seconds[] = {6 * 3600 + 52 * 60, 7 * 3600 + 20 * 60, 5 * 3600 + 56 * 60};
+  return (day == 0 && !s_slept_last_night) ? 0 : seconds[day % PBL_ARRAY_SIZE(seconds)];
+}
+
+bool health_service_private_get_metric_history(HealthMetric metric, uint32_t history_len,
+                                               int32_t *history) {
+  for (uint32_t i = 0; i < history_len; i++) {
+    history[i] = (metric == HealthMetricSleepSeconds) ? prv_sleep_on(i) : 0;
+  }
+  return true;
+}
+
 bool activity_get_metric(ActivityMetric metric, uint32_t history_len, int32_t *history) {
   cl_assert(history_len <= ACTIVITY_HISTORY_DAYS);
   for (uint32_t i = 0; i < history_len; i++) {
     switch (metric) {
+      case ActivityMetricSleepRestfulSeconds:
+        history[i] = prv_sleep_on(i) / 4;
+        break;
+      case ActivityMetricSleepEnterAtSeconds:
+        history[i] = prv_sleep_on(i) ? -(i + 1) * PBL_SEC_PER_HOUR : 0;
+        break;
+      case ActivityMetricSleepExitAtSeconds:
+        history[i] = prv_sleep_on(i) ? (i + 6) * PBL_SEC_PER_HOUR : 0;
+        break;
       case ActivityMetricDistanceMeters:
         history[i] = prv_distance_on(i);
         break;
@@ -254,6 +280,7 @@ void test_health_orbit_view__initialize(void) {
   s_workout = (typeof(s_workout)){};
   s_num_sessions = 0;
   s_minute_steps_reads = 0;
+  s_slept_last_night = true;
 
   framebuffer_init(&s_fb, &(GSize){PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT});
   framebuffer_clear(&s_fb);
@@ -360,6 +387,29 @@ void test_health_orbit_view__render_today_sweeping(void) {
 
 void test_health_orbit_view__render_today_no_data(void) {
   s_data = (HealthData){};
+  prv_render(&s_data, HealthOrbitSectionToday);
+  cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+void test_health_orbit_view__render_today_no_sleep_last_night(void) {
+  // Only the night before last has sleep, which the Today card must not show for last night
+  s_slept_last_night = false;
+  s_data = (HealthData){};
+  health_data_update(&s_data);
+  cl_assert_equal_i(s_data.sleep_data[1], prv_sleep_on(1));
+  cl_assert_equal_i(health_data_current_sleep_get(&s_data), 0);
+  cl_assert_equal_i(health_data_current_deep_sleep_get(&s_data), 0);
+  cl_assert_equal_i(health_data_sleep_get_start_time(&s_data), 0);
+  cl_assert_equal_i(health_data_sleep_get_end_time(&s_data), 0);
+  cl_assert_equal_i(s_data.deep_sleep_spans.count, 0);
+  HealthDayData day;
+  health_data_day_get(&s_data, 0, &day);
+  cl_assert_equal_i(day.sleep, 0);
+  cl_assert_equal_i(day.deep_sleep, 0);
+  cl_assert_equal_i(day.deep_sleep_spans.count, 0);
+  // The night before last is still its own day's night
+  health_data_day_get(&s_data, 1, &day);
+  cl_assert_equal_i(day.sleep, prv_sleep_on(1));
   prv_render(&s_data, HealthOrbitSectionToday);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
