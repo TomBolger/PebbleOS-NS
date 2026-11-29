@@ -16,6 +16,7 @@
 #include <pbl/services/blob_db/health_db.h>
 #include <pbl/services/time.h>
 #include <pbl/settings/settings.h>
+#include <pbl/util/math.h>
 #include <pbl/util/time.h>
 #include <pbl/util/units.h>
 
@@ -123,6 +124,19 @@ static bool prv_is_last_processed_timestamp_valid(time_t timestamp) {
   return true;
 }
 
+//! Sets a day's movement metric from what the phone has of it, unless the watch counted more
+//! itself, as for today: the phone's totals of a day can be short of the watch's, or in other units
+static void prv_raise_movement_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t value) {
+  const enum pbl_weekday cur_wday = time_util_get_day_in_week(pbl_realtime());
+  const int days_ago = positive_modulo(cur_wday - wday, PBL_DAY_PER_WEEK);
+  int32_t history[PBL_DAY_PER_WEEK] = {};
+  if (days_ago > 0 && activity_get_metric(metric, days_ago + 1, history) &&
+      history[days_ago] >= value) {
+    return;
+  }
+  activity_metrics_prv_set_metric(metric, wday, value);
+}
+
 //! Tell the activity service that it needs to update its "current" values (non typicals / averages)
 static void prv_notify_health_listeners(const char *key, int key_len, const uint8_t *val,
                                         int val_len) {
@@ -142,11 +156,11 @@ static void prv_notify_health_listeners(const char *key, int key_len, const uint
     }
     PBL_LOG_DBG("Got MovementData for wday: %d, cur_wday: %d, steps: %" PRIu32 "", wday, cur_wday,
                 data->steps);
-    activity_metrics_prv_set_metric(ActivityMetricStepCount, wday, data->steps);
-    activity_metrics_prv_set_metric(ActivityMetricActiveSeconds, wday, data->active_seconds);
-    activity_metrics_prv_set_metric(ActivityMetricRestingKCalories, wday, data->resting_kcalories);
-    activity_metrics_prv_set_metric(ActivityMetricActiveKCalories, wday, data->active_kcalories);
-    activity_metrics_prv_set_metric(ActivityMetricDistanceMeters, wday, data->distance);
+    prv_raise_movement_metric(ActivityMetricStepCount, wday, data->steps);
+    prv_raise_movement_metric(ActivityMetricActiveSeconds, wday, data->active_seconds);
+    prv_raise_movement_metric(ActivityMetricRestingKCalories, wday, data->resting_kcalories);
+    prv_raise_movement_metric(ActivityMetricActiveKCalories, wday, data->active_kcalories);
+    prv_raise_movement_metric(ActivityMetricDistanceMeters, wday, data->distance);
   } else if (strstr(key, SLEEP_DATA_KEY_SUFFIX)) {
     SleepData *data = (SleepData *)val;
     if (!prv_is_last_processed_timestamp_valid(data->last_processed_timestamp)) {
