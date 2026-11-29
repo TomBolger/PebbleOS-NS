@@ -39,6 +39,11 @@ typedef struct HealthAppData {
   HealthCardView *health_card_view;
 #endif
   HealthData *health_data;
+#if PBL_ROUND
+  //! Whether the data was read in full as the app opened, so the update the event subscription
+  //! asks for is not needed
+  bool data_read;
+#endif
 } HealthAppData;
 
 static void prv_mark_dirty(HealthAppData *health_app_data) {
@@ -81,6 +86,12 @@ static void prv_health_service_event_handler(HealthEventType event, void *contex
   } else if (event == HealthEventHeartRateUpdate) {
     health_data_update_current_bpm(health_app_data->health_data);
   } else {
+#if PBL_ROUND
+    if (event == HealthEventSignificantUpdate && health_app_data->data_read) {
+      health_app_data->data_read = false;
+      return;
+    }
+#endif
     health_data_update(health_app_data->health_data);
   }
   prv_mark_dirty(health_app_data);
@@ -154,6 +165,7 @@ static void prv_initialize(void) {
   // The round view shows sleep and averages from its first frame, while it opens, so it reads them
   // all before it is drawn rather than filling them in once it is open
   health_data_update(health_app_data->health_data);
+  health_app_data->data_read = true;
   // It is the workout app's front end too
   workout_service_frontend_opened();
   health_app_data->orbit_view = health_orbit_view_create(health_app_data->health_data);
