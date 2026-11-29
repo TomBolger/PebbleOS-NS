@@ -212,7 +212,6 @@ static uint32_t prv_icon_resource(HealthOrbitSection section) {
   return RESOURCE_ID_INVALID;
 }
 
-//! The section's icon, as big as \a size: its lines in the section's color, for a selected bubble
 //! A resource's image in RAM, to recolor and scale: a system resource may be read in place from
 //! flash, which cannot be written
 static GDrawCommandImage *prv_create_editable_image(uint32_t resource) {
@@ -236,6 +235,7 @@ static void prv_scale_to_fit(GDrawCommandImage *icon, int16_t size) {
                                         (bounds.h * size + longest / 2) / longest));
 }
 
+//! The section's icon, as big as \a size: its lines in the section's color, for a selected bubble
 static GDrawCommandImage *prv_create_icon(HealthOrbitSection section, int16_t size) {
   const uint32_t resource = prv_icon_resource(section);
   if (resource == RESOURCE_ID_INVALID) {
