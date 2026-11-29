@@ -38,9 +38,7 @@ enum NotificationsItem {
 #endif
   NotificationsItemVibeDelay,
   NotificationsItemBacklight,
-#ifdef CONFIG_NOTIFICATION_MIRROR
-  NotificationsItemSections,
-#endif
+  NotificationsItemGrouping,
   NotificationsItemGroupBy,
   NotificationsItemStatusBarStyle,
   NotificationsItem_Count,
@@ -305,8 +303,6 @@ static const char *s_group_by_labels[] = {
   [NotificationGroupBy_App] = pbl_i18n_noop("App"),
   /// Stack notifications by their sender
   [NotificationGroupBy_Sender] = pbl_i18n_noop("Sender"),
-  /// Don't stack notifications
-  [NotificationGroupBy_Off] = pbl_i18n_noop("Off"),
 };
 
 static_assert(PBL_ARRAY_SIZE(s_group_by_labels) == NotificationGroupByCount, "");
@@ -331,8 +327,16 @@ static void prv_group_by_menu_push(SettingsNotificationsData *data) {
 // Menu Layer Callbacks
 ////////////////////////
 
+// Group by only means something while notifications are grouped, so it is left out otherwise.
 static uint16_t prv_num_rows_cb(SettingsCallbacks *context) {
-  return NotificationsItem_Count;
+  return alerts_preferences_get_notification_grouping() ? NotificationsItem_Count
+                                                        : NotificationsItem_Count - 1;
+}
+
+static uint16_t prv_item_for_row(uint16_t row) {
+  return (!alerts_preferences_get_notification_grouping() && (row >= NotificationsItemGroupBy))
+             ? row + 1
+             : row;
 }
 
 static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Layer *cell_layer,
@@ -341,7 +345,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
   const char *subtitle = nullptr;
   const char *title = nullptr;
 
-  switch (row) {
+  switch (prv_item_for_row(row)) {
     case NotificationsItemFilter:
       title = pbl_i18n_noop("Filter");
       subtitle = prv_alert_mask_to_label(alerts_get_mask());
@@ -378,16 +382,14 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
                                                                  : pbl_i18n_noop("Off");
       break;
     }
-#ifdef CONFIG_NOTIFICATION_MIRROR
-    case NotificationsItemSections: {
-      /// Notification settings item for listing notifications in the phone's sections
-      /// (Conversations, Notifications, Silent)
-      title = pbl_i18n_noop("Sections");
-      subtitle = alerts_preferences_get_notification_sections() ? pbl_i18n_noop("On")
+    case NotificationsItemGrouping: {
+      /// Notification settings item for grouping notifications in sections and stacks, or
+      /// listing them one by one
+      title = pbl_i18n_noop("Grouping");
+      subtitle = alerts_preferences_get_notification_grouping() ? pbl_i18n_noop("On")
                                                                 : pbl_i18n_noop("Off");
       break;
     }
-#endif
     case NotificationsItemGroupBy: {
       /// Notification settings item for what notifications are stacked by
       title = pbl_i18n_noop("Group by");
@@ -417,7 +419,7 @@ static void prv_deinit_cb(SettingsCallbacks *context) {
 static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
   SettingsNotificationsData *data = (SettingsNotificationsData *)context;
 
-  switch (row) {
+  switch (prv_item_for_row(row)) {
     case NotificationsItemFilter:
       prv_filter_menu_push(data);
       break;
@@ -440,11 +442,9 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
       alerts_preferences_set_notification_backlight(
           !alerts_preferences_get_notification_backlight());
       break;
-#ifdef CONFIG_NOTIFICATION_MIRROR
-    case NotificationsItemSections:
-      alerts_preferences_set_notification_sections(!alerts_preferences_get_notification_sections());
+    case NotificationsItemGrouping:
+      alerts_preferences_set_notification_grouping(!alerts_preferences_get_notification_grouping());
       break;
-#endif
     case NotificationsItemGroupBy:
       prv_group_by_menu_push(data);
       break;
