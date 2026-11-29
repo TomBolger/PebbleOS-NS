@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <inttypes.h>
 #include <string.h>
 
 #include <pbl/analytics/analytics.h>
@@ -9,6 +10,7 @@
 #include <pbl/drivers/touch/cst816.h>
 #include <pbl/input/input.h>
 #include <pbl/kernel/delay.h>
+#include <pbl/kernel/idle.h>
 #include <pbl/kernel/time.h>
 #include <pbl/kernel/work.h>
 #include <pbl/logging/logging.h>
@@ -63,6 +65,11 @@ PBL_LOG_MODULE_DECLARE(driver_touch, CONFIG_DRIVER_TOUCH_LOG_LEVEL);
 /* The chip stays awake for 2 s after a wake, so an interrupt at least that long after the previous
  * one is a sleep to awake transition. */
 #define CST816_WAKE_SPACING_MS 2000
+
+/* During a contact the chip interrupts at every scan, so a gap this long means interrupts were
+ * missed; at most one log of it in CST816_GAP_LOG_INTERVAL_MS. */
+#define CST816_CONTACT_GAP_MS              500
+#define CST816_CONTACT_GAP_LOG_INTERVAL_MS 30000
 
 static inline const struct pbl_cst816 *prv_from_touch(const struct pbl_touch *touch) {
   return PBL_CONTAINER_OF(touch, const struct pbl_cst816, touch);
@@ -309,6 +316,34 @@ static void prv_count_irq(struct pbl_cst816_state *state) {
   state->last_irq_ticks = now;
 }
 
+//! Time in the deepest idle state since boot, where a missed interrupt is likeliest
+static uint64_t prv_deepest_idle_us(void) {
+#ifdef CONFIG_CPU_IDLE
+  return (pbl_soc_num_idle_states > 0U)
+             ? pbl_idle_residency_us((pbl_idle_state_id_t)(pbl_soc_num_idle_states - 1U))
+             : 0U;
+#else
+  return 0U;
+#endif
+}
+
+static void prv_log_contact_gap(struct pbl_cst816_state *state) {
+  const uint32_t gap_ms = state->gap_ms;
+  const uint64_t now = pbl_uptime_ticks();
+
+  if (gap_ms == 0U) {
+    return;
+  }
+  state->gap_ms = 0U;
+  if (state->gap_logged_ticks != 0U &&
+      now - state->gap_logged_ticks < pbl_ms_to_ticks(CST816_CONTACT_GAP_LOG_INTERVAL_MS)) {
+    return;
+  }
+  state->gap_logged_ticks = now;
+  PBL_LOG_WRN("No IRQ for %" PRIu32 "ms in a contact, %" PRIu32 "ms of it in deepest idle", gap_ms,
+              state->gap_deepest_idle_ms);
+}
+
 static int prv_wake(const struct pbl_cst816 *cst) {
   struct pbl_cst816_state *state = cst->state;
   int ret;
@@ -344,6 +379,7 @@ static void prv_work(struct pbl_work *work) {
   }
 
   prv_count_irq(state);
+  prv_log_contact_gap(state);
 
   ret = prv_read(cst, CST816_GESTURE_ID_REG, &gesture, sizeof(gesture));
   if (ret == 0) {
@@ -415,7 +451,19 @@ static void prv_work(struct pbl_work *work) {
 static void prv_irq_handler(void *arg) {
   const struct pbl_cst816 *cst = arg;
   struct pbl_cst816_state *state = cst->state;
+  const uint64_t now = pbl_uptime_ticks();
+  const uint64_t deepest_idle_us = prv_deepest_idle_us();
 
+  // The chip scans and interrupts steadily while touched: a long gap is interrupts that were lost
+  if (cst->touch.state->last.down && state->isr_ticks != 0U &&
+      now - state->isr_ticks >= pbl_ms_to_ticks(CST816_CONTACT_GAP_MS)) {
+    state->gap_ms = pbl_ticks_to_ms(now - state->isr_ticks);
+    state->gap_deepest_idle_ms = (uint32_t)((deepest_idle_us - state->isr_deepest_idle_us) / 1000U);
+  }
+  state->isr_ticks = now;
+  state->isr_deepest_idle_us = deepest_idle_us;
+
+  pbl_touch_irq(&cst->touch, &pbl_sys_workq);
   pbl_work_submit_boosted(&pbl_sys_workq, &state->work);
 }
 
