@@ -118,12 +118,13 @@ static bool s_notification_dismissal_sync = false;
 // Written to ask the phone to check the notifications the watch holds; never read back.
 #define PREF_KEY_NOTIF_SYNC_REQUEST "notifSyncRequest"
 
-// With the grouping range, the Group by preference: App, else Sender if a range is set, else Off.
+// Whether history groups notifications at all, in sections and stacks; off lists them one by one.
+#define PREF_KEY_NOTIF_GROUPING "notifGrouping"
+static bool s_notification_grouping = true;
+
+// With the grouping range, the Group by preference: App, else Sender.
 #define PREF_KEY_NOTIF_GROUP_BY_APP "notifGroupByApp"
 static bool s_notification_group_by_app = true;
-
-#define PREF_KEY_NOTIF_SECTIONS "notifSections"
-static bool s_notification_sections = true;
 
 #define PREF_KEY_NOTIF_COLLAPSED_SECTIONS "notifCollapsedSections"
 // Silent (bit 2) starts closed, as on the phone.
@@ -498,7 +499,7 @@ void alerts_preferences_init(void) {
   RESTORE_PREF(PREF_KEY_NOTIF_RESPECT_PHONE_SILENCE, s_notification_respect_phone_silence);
   RESTORE_PREF(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
   RESTORE_PREF(PREF_KEY_NOTIF_GROUP_BY_APP, s_notification_group_by_app);
-  RESTORE_PREF(PREF_KEY_NOTIF_SECTIONS, s_notification_sections);
+  RESTORE_PREF(PREF_KEY_NOTIF_GROUPING, s_notification_grouping);
   RESTORE_PREF(PREF_KEY_NOTIF_COLLAPSED_SECTIONS, s_notification_collapsed_sections);
   RESTORE_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RESTORE_PREF(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
@@ -511,6 +512,14 @@ void alerts_preferences_init(void) {
                            strlen(PREF_KEY_NOTIF_GROUP_BY_APP))) {
     s_notification_group_by_app =
         (alerts_preferences_get_notification_grouping_range() == NotificationGroupingRange_Never);
+  }
+  // Group by Off, which Grouping replaced, stored neither an app nor a sender range
+  if (!pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUPING, strlen(PREF_KEY_NOTIF_GROUPING)) &&
+      pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUP_BY_APP,
+                          strlen(PREF_KEY_NOTIF_GROUP_BY_APP)) &&
+      !s_notification_group_by_app &&
+      (alerts_preferences_get_notification_grouping_range() == NotificationGroupingRange_Never)) {
+    s_notification_grouping = false;
   }
 
   prv_migrate_legacy_dnd_schedule(&file);
@@ -628,41 +637,34 @@ void alerts_preferences_set_notification_sync_request(const void *request, size_
 }
 
 NotificationGroupBy alerts_preferences_get_notification_group_by(void) {
-  if (s_notification_group_by_app) {
-    return NotificationGroupBy_App;
-  }
-  return (alerts_preferences_get_notification_grouping_range() != NotificationGroupingRange_Never)
+  return (!s_notification_group_by_app &&
+          (alerts_preferences_get_notification_grouping_range() != NotificationGroupingRange_Never))
              ? NotificationGroupBy_Sender
-             : NotificationGroupBy_Off;
+             : NotificationGroupBy_App;
 }
 
 void alerts_preferences_set_notification_group_by(NotificationGroupBy group_by) {
-  s_notification_group_by_app = (group_by == NotificationGroupBy_App);
+  s_notification_group_by_app = (group_by != NotificationGroupBy_Sender);
   SET_PREF(PREF_KEY_NOTIF_GROUP_BY_APP, s_notification_group_by_app);
-  // App keeps the range for a later return to Sender
-  NotificationGroupingRange range = alerts_preferences_get_notification_grouping_range();
-  if (group_by == NotificationGroupBy_Sender && range == NotificationGroupingRange_Never) {
-    range = NotificationGroupingRange_All;
-  } else if (group_by == NotificationGroupBy_Off) {
-    range = NotificationGroupingRange_Never;
-  }
-  if (range != s_notification_grouping_range) {
-    s_notification_grouping_range = range;
+
+  if ((group_by == NotificationGroupBy_Sender) &&
+      (s_notification_grouping_range == NotificationGroupingRange_Never)) {
+    s_notification_grouping_range = NotificationGroupingRange_All;
     SET_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   }
 }
 
 bool alerts_preferences_get_notification_group_by_app(void) {
-  return s_notification_group_by_app;
+  return alerts_preferences_get_notification_group_by() == NotificationGroupBy_App;
 }
 
-bool alerts_preferences_get_notification_sections(void) {
-  return s_notification_sections;
+bool alerts_preferences_get_notification_grouping(void) {
+  return s_notification_grouping;
 }
 
-void alerts_preferences_set_notification_sections(bool enable) {
-  s_notification_sections = enable;
-  SET_PREF(PREF_KEY_NOTIF_SECTIONS, s_notification_sections);
+void alerts_preferences_set_notification_grouping(bool enable) {
+  s_notification_grouping = enable;
+  SET_PREF(PREF_KEY_NOTIF_GROUPING, s_notification_grouping);
 }
 
 uint8_t alerts_preferences_get_notification_collapsed_sections(void) {
@@ -1076,7 +1078,7 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_RESPECT_PHONE_SILENCE, s_notification_respect_phone_silence);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_DISMISSAL_SYNC, s_notification_dismissal_sync);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUP_BY_APP, s_notification_group_by_app);
-  RELOAD_IF_MATCH(PREF_KEY_NOTIF_SECTIONS, s_notification_sections);
+  RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING, s_notification_grouping);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_COLLAPSED_SECTIONS, s_notification_collapsed_sections);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
