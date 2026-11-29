@@ -1394,3 +1394,21 @@ void test_window_stack__double_animated_push(void) {
   cl_assert(!animation_is_scheduled(first));
   cl_assert(animation_is_scheduled(second));
 }
+
+// A transition that has finished leaves its animation's handle in the context, and the animation
+// service has destroyed it: the next transition must not run it to its end again.
+void test_window_stack__push_after_finished_transition(void) {
+  Window *window1 = window_create();
+  Window *window2 = window_create();
+
+  WindowStack *stack = app_state_get_window_stack();
+
+  window_stack_push(stack, window1, true);
+  Animation *first = fake_animation_get_first_animation();
+  fake_animation_complete(first);
+  cl_assert(!animation_is_scheduled(first));
+
+  window_stack_push(stack, window2, true);
+  cl_assert_equal_i(fake_animation_finished_animation_calls(), 0);
+  cl_assert(animation_is_scheduled(fake_animation_get_next_animation(first)));
+}

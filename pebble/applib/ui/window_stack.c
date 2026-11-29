@@ -110,7 +110,8 @@ static void prv_transition_to(Window *window_from, Window *window_to,
     if (process_manager_compiled_with_legacy2_sdk()) {
       animation_unschedule(context->animation);
       applib_free(context->animation);
-    } else {
+    } else if (animation_is_scheduled(context->animation)) {
+      // A finished transition has destroyed its animation, and its handle is stale
       animation_set_elapsed(context->animation,
                             animation_get_duration(context->animation, true, true));
     }
