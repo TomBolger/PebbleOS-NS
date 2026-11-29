@@ -53,9 +53,13 @@ typedef struct HealthDayData {
   int32_t typical_steps;
   int32_t distance_meters;
   int32_t active_seconds;
+  int32_t calories;
   //! Sleep of the night that ended on the day, and its deep sleep
   int32_t sleep;
   int32_t deep_sleep;
+  //! When the night's sleep started and ended, in seconds from midnight of the day, 0 if unknown
+  int32_t sleep_start;
+  int32_t sleep_end;
   //! Typical sleep of a night ending on the day's weekday
   int32_t typical_sleep;
   //! The day's walks and runs, in its steps, as far as the watch has its minutes, none for a day
