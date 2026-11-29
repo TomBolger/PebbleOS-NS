@@ -68,14 +68,15 @@ static void prv_update_subscription(TouchServiceState *state) {
   }
 }
 
-void touch_service_set_system_handler(TouchServiceHandler handler, void *context) {
+bool touch_service_set_system_handler(TouchServiceHandler handler, void *context) {
   TouchServiceState *state = prv_get_state();
   if (!state) {
-    return;
+    return false;
   }
   state->system_handler = handler;
   state->system_context = context;
   prv_update_subscription(state);
+  return true;
 }
 
 void touch_service_subscribe(TouchServiceHandler handler, void *context) {
