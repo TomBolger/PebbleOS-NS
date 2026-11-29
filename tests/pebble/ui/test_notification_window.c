@@ -780,3 +780,73 @@ void test_notification_window__presented_list_append(void) {
   cl_assert_equal_i(notifications_presented_list_count(), 3);
   notifications_presented_list_deinit(nullptr, nullptr);
 }
+
+#if PBL_ROUND
+// The round action menu is drawn over the card, in its window.
+static ActionMenu s_round_menu;
+static bool s_round_menu_frozen;
+static int s_window_removals;
+static EventedTimerCallback s_timer_callback;
+static Window *s_top_window;
+
+bool action_menu_is_hosted(ActionMenu *action_menu) {
+  return true;
+}
+
+bool action_menu_is_frozen(ActionMenu *action_menu) {
+  return s_round_menu_frozen;
+}
+
+bool window_stack_remove(Window *window, bool animated) {
+  s_window_removals++;
+  return true;
+}
+
+EventedTimerID evented_timer_register_or_reschedule(EventedTimerID timer_id, uint32_t timeout_ms,
+                                                    EventedTimerCallback callback, void *data) {
+  s_timer_callback = callback;
+  return 1;
+}
+
+Window *app_window_stack_get_top_window(void) {
+  return s_top_window;
+}
+
+void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item, void *context);
+
+static void prv_open_history_with_round_menu(Uuid *id) {
+  notification_window_init(false /* is_modal */);
+  notifications_presented_list_init();
+  notifications_presented_list_add(id, NotificationMobile);
+  notifications_presented_list_set_current(id);
+  s_notification_window_data.action_menu = &s_round_menu;
+  s_round_menu_frozen = false;
+  s_window_removals = 0;
+  s_timer_callback = nullptr;
+  s_top_window = &s_notification_window_data.window;
+}
+
+#endif
+
+// The last notification going while the menu waits on a reply keeps the window, and with it the
+// menu the reply holds, until the menu closes.
+void test_notification_window__round_menu_waiting_keeps_window(void) {
+#if PBL_ROUND
+  Uuid id = {1};
+  prv_open_history_with_round_menu(&id);
+  s_round_menu_frozen = true;
+
+  app_notification_window_remove_notification_by_id(&id);
+  cl_assert_equal_i(s_window_removals, 0);
+  cl_assert(s_notification_window_data.action_menu == &s_round_menu);
+
+  s_round_menu_frozen = false;
+  prv_action_menu_did_close(&s_round_menu, nullptr, nullptr);
+  cl_assert(s_timer_callback);
+  s_timer_callback(&s_notification_window_data);
+  cl_assert_equal_i(s_window_removals, 1);
+
+  s_notification_window_data.action_menu = nullptr;
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
+}

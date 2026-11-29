@@ -462,6 +462,14 @@ static void prv_show_peek_for_notification(NotificationWindowData *data, Uuid *i
 // SwapLayer Callbacks
 ///////////////////////
 
+#if PBL_ROUND
+//! The round menu lives in this window: while it waits on a reply or a result, the window stays.
+static bool prv_round_actions_are_waiting(NotificationWindowData *data) {
+  return data->action_menu && action_menu_is_hosted(data->action_menu) &&
+         action_menu_is_frozen(data->action_menu);
+}
+#endif
+
 static void prv_remove_notification(NotificationWindowData *data, Uuid *notif_id,
                                     const bool should_close_am) {
   // We have to check if the current presented notification is the one being
@@ -479,6 +487,13 @@ static void prv_remove_notification(NotificationWindowData *data, Uuid *notif_id
   notifications_presented_list_remove(notif_id);
 
   if ((notifications_presented_list_current_idx() < 0) && s_in_use) {
+#if PBL_ROUND
+    if (prv_round_actions_are_waiting(data)) {
+      // Popped once the menu has closed
+      data->notifications_modified = true;
+      return;
+    }
+#endif
     prv_pop_notification_window(data);
     return;
   }
@@ -1093,6 +1108,13 @@ static void prv_round_actions_did_close(NotificationWindowData *data) {
   if (!s_in_use || s_round_actions_unloading) {
     return;
   }
+  if (notifications_presented_list_current_idx() < 0) {
+    // Everything went while it waited: pop once the menu has finished closing
+    data->pop_timer_is_final = true;
+    data->pop_timer_id =
+        evented_timer_register_or_reschedule(data->pop_timer_id, 0, prv_pop_timer_callback, data);
+    return;
+  }
   if (data->notifications_modified) {
     data->notifications_modified = false;
     prv_reload_swap_layer(data);
@@ -1101,8 +1123,8 @@ static void prv_round_actions_did_close(NotificationWindowData *data) {
 }
 #endif
 
-static void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
-                                      void *context) {
+PBL_T_STATIC void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item,
+                                            void *context) {
   NotificationWindowData *data = &s_notification_window_data;
   data->action_menu = nullptr;
   // Using the menu is reading this notification: a newer one waiting to be focused keeps waiting
