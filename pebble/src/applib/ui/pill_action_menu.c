@@ -21,7 +21,7 @@
 #include <pebble/applib/ui/menu_layer_private.h>
 #include <pebble/applib/ui/pill_action_menu.h>
 #include <pebble/services/timeline/notification_layout.h>
-#include <pebble/shell/prefs.h>
+#include <pebble/shell/prefs_syscalls.h>
 
 #ifdef CONFIG_TOUCH
 #include <pebble/applib/ui/recognizer/pan.h>
@@ -762,7 +762,7 @@ static void prv_move(PillActionMenu *menu, int16_t rows) {
   uint16_t *selected = &menu->selected[menu->depth - 1];
   const int32_t target = (int32_t)*selected + rows;
   if (((target < 0) || (target >= prv_count(menu))) &&
-      (shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked)) {
+      (sys_shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked)) {
     // Already at the end: a pulse, as menus give there if asked to
     menu_layer_play_scroll_vibe();
   }
