@@ -71,6 +71,9 @@
 
 #define CLICK_REPEAT_MS 100
 
+//! Levels shown as a grid have this many items to a row, as the ActionMenu draws them on round
+#define GRID_COLUMNS 3
+
 #define MAX_DEPTH 4
 
 typedef struct PillActionMenu {
@@ -169,6 +172,21 @@ static uint16_t prv_selected(PillActionMenu *menu) {
   return menu->selected[menu->depth - 1];
 }
 
+//! Items side by side on a row: a level of short items, e.g. emoji, is a grid, with as few columns
+//! as items when they fit on one row
+static uint16_t prv_columns(PillActionMenu *menu) {
+  const ActionMenuLevel *level = prv_level(menu);
+  if (level->display_mode == ActionMenuLevelDisplayModeWide) {
+    return 1;
+  }
+  return (uint16_t)PBL_CLAMP(level->num_items, 1, GRID_COLUMNS);
+}
+
+static uint16_t prv_row_count(PillActionMenu *menu) {
+  const uint16_t columns = prv_columns(menu);
+  return (uint16_t)((prv_count(menu) + columns - 1) / columns);
+}
+
 static bool prv_accepts_input(PillActionMenu *menu) {
   return menu->open && !menu->closing && !action_menu_is_frozen(menu->action_menu);
 }
@@ -265,42 +283,82 @@ static int16_t prv_label_width(PillActionMenu *menu, GContext *ctx, uint16_t i) 
   return size.w;
 }
 
+//! The span of the round screen at \a dy from its centre that rows are laid out in
+static void prv_span_at(int32_t dy, int32_t *left, int32_t *right) {
+  const int32_t half_chord =
+      integer_sqrt(PBL_MAX((int64_t)SCREEN_RADIUS * SCREEN_RADIUS - dy * dy, 0));
+  *left = PBL_MAX(CENTER_X - half_chord + ROW_EDGE_GAP, TEXT_LEFT);
+  *right = PBL_MIN(CENTER_X + half_chord - ROW_EDGE_GAP, TEXT_RIGHT);
+}
+
+//! The columns of a grid, the same on every row so that they line up: as wide as the screen is
+//! halfway along the rows next to the middle one
+static void prv_grid_span(PillActionMenu *menu, int32_t *left, int32_t *right) {
+  prv_span_at((EDGE_ROWS * menu->row_height) - (menu->row_height / 2), left, right);
+}
+
+//! Item \a i in the span \a x, \a w across, centred on \a center_y, a step smaller if too long
+//! for it. Selected, it is on a pill as wide as the span or, in a grid's cell, as wide as its label
+//! and no narrower than round.
+static void prv_draw_item(PillActionMenu *menu, GContext *ctx, uint16_t i, int16_t x, int16_t w,
+                          int32_t center_y, bool in_cell) {
+  const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
+  const int16_t label_w = prv_label_width(menu, ctx, i);
+  const bool fits = label_w <= w - 12;
+  const PillActionMenuFont *font = fits ? &menu->font : &menu->small_font;
+  if (i == prv_selected(menu)) {
+    int16_t pill_w = w;
+    if (in_cell) {
+      const int16_t text_w = (int16_t)(label_w * font->points / menu->font.points);
+      pill_w = (int16_t)PBL_CLAMP(text_w + 12, pill_height, w);
+    }
+    const GRect pill =
+        GRect(x + ((w - pill_w) / 2), center_y - (pill_height / 2), pill_w, pill_height);
+    graphics_context_set_fill_color(ctx, menu->color);
+    graphics_fill_round_rect(ctx, &pill, pill_height / 2, GCornersAll);
+    graphics_context_set_text_color(ctx, menu->text_color);
+  } else {
+    graphics_context_set_text_color(ctx, menu->foreground);
+  }
+  const int16_t inset = in_cell ? 2 : 8;
+  // Gothic draws its letters about a quarter of its size below the top of the box
+  graphics_draw_text(
+      ctx, prv_level(menu)->items[i].label ?: "", font->font,
+      GRect(x + inset, center_y - (font->points * 7 / 10), w - (2 * inset), font->points + 8),
+      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+}
+
 static void prv_draw_rows(PillActionMenu *menu, GContext *ctx, int16_t shift) {
-  const ActionMenuLevel *level = prv_level(menu);
-  const uint16_t selected = prv_selected(menu);
+  const uint16_t count = prv_count(menu);
+  const uint16_t columns = prv_columns(menu);
   const int16_t row_height = menu->row_height;
-  const int16_t pill_height = row_height - ROW_PILL_PADDING;
-  for (uint16_t i = 0; i < level->num_items; i++) {
-    const int32_t center_y = CENTER_Y + ((int32_t)i - EDGE_ROWS) * row_height - menu->list_pos;
+  // A grid's columns are the same on every row, so that they line up
+  int32_t grid_left;
+  int32_t grid_right;
+  prv_grid_span(menu, &grid_left, &grid_right);
+  const int16_t cell_w = (int16_t)((grid_right - grid_left) / columns);
+  for (uint16_t row = 0; row < prv_row_count(menu); row++) {
+    const int32_t center_y = CENTER_Y + ((int32_t)row - EDGE_ROWS) * row_height - menu->list_pos;
     if ((center_y + (row_height / 2) < 0) || (center_y - (row_height / 2) > PBL_DISPLAY_HEIGHT)) {
       continue;
     }
     // Keep each row inside the round screen at its height
-    const int32_t dy = center_y - CENTER_Y;
-    const int32_t half_chord =
-        integer_sqrt(PBL_MAX((int64_t)SCREEN_RADIUS * SCREEN_RADIUS - dy * dy, 0));
-    const int32_t left = PBL_MAX(CENTER_X - half_chord + ROW_EDGE_GAP, TEXT_LEFT);
-    const int32_t right = PBL_MIN(CENTER_X + half_chord - ROW_EDGE_GAP, TEXT_RIGHT);
+    int32_t left;
+    int32_t right;
+    prv_span_at(center_y - CENTER_Y, &left, &right);
     if (right - left < ROW_MIN_WIDTH) {
       continue;
     }
-
-    // Too long: a step smaller
-    const PillActionMenuFont *font =
-        (prv_label_width(menu, ctx, i) > right - left - 12) ? &menu->small_font : &menu->font;
-    const GRect pill = GRect(left + shift, center_y - (pill_height / 2), right - left, pill_height);
-    if (i == selected) {
-      graphics_context_set_fill_color(ctx, menu->color);
-      graphics_fill_round_rect(ctx, &pill, pill_height / 2, GCornersAll);
-      graphics_context_set_text_color(ctx, menu->text_color);
-    } else {
-      graphics_context_set_text_color(ctx, menu->foreground);
+    if (columns == 1) {
+      prv_draw_item(menu, ctx, row, (int16_t)(left + shift), (int16_t)(right - left), center_y,
+                    false /* in_cell */);
+      continue;
     }
-    // Gothic draws its letters about a quarter of its size below the top of the box
-    graphics_draw_text(ctx, level->items[i].label ?: "", font->font,
-                       GRect(pill.origin.x + 8, center_y - (font->points * 7 / 10),
-                             pill.size.w - 16, font->points + 8),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
+    for (uint16_t column = 0; (column < columns) && ((row * columns) + column < count); column++) {
+      prv_draw_item(menu, ctx, (uint16_t)((row * columns) + column),
+                    (int16_t)(grid_left + shift + (column * cell_w)), cell_w, center_y,
+                    true /* in_cell */);
+    }
   }
 }
 
@@ -465,7 +523,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 // ---------------------------------------------------------------------------------------------
 // Touch
 
-static void prv_move(PillActionMenu *menu, int16_t rows);
+static void prv_move(PillActionMenu *menu, int16_t items);
 static void prv_activate(PillActionMenu *menu, uint16_t index);
 static void prv_close(PillActionMenu *menu);
 
@@ -501,7 +559,7 @@ static void prv_touch_drag(PillActionMenu *menu) {
   const int16_t dy = pan_recognizer_get_total_delta(state->widget_pan).y;
   const int16_t rows = -dy / menu->row_height;
   if (rows != menu->drag_rows_applied) {
-    prv_move(menu, rows - menu->drag_rows_applied);
+    prv_move(menu, (rows - menu->drag_rows_applied) * prv_columns(menu));
     menu->drag_rows_applied = rows;
   }
 }
@@ -526,7 +584,18 @@ static void prv_touch_tap(void *w, GPoint point) {
   if ((from_first < 0) || (point.x < TEXT_LEFT - TAP_SLACK_PX)) {
     return;
   }
-  const int32_t index = from_first / row_height;
+  int32_t index = from_first / row_height;
+  const uint16_t columns = prv_columns(menu);
+  if (columns > 1) {
+    // The item under the finger
+    int32_t left;
+    int32_t right;
+    prv_grid_span(menu, &left, &right);
+    if ((point.x < left) || (point.x >= right)) {
+      return;
+    }
+    index = (index * columns) + ((point.x - left) * columns / (right - left));
+  }
   if (index < prv_count(menu)) {
     prv_activate(menu, (uint16_t)index);
   }
@@ -718,8 +787,8 @@ static void prv_notify_level(PillActionMenu *menu, const ActionMenuItem *item) {
 //! Glides the rows to show the selection, and lets the level know it changed
 static void prv_selection_changed(PillActionMenu *menu, bool animated) {
   prv_notify_level(menu, &prv_level(menu)->items[prv_selected(menu)]);
-  const int32_t target =
-      menu_round_list_scroll(prv_selected(menu), prv_count(menu), menu->row_height, EDGE_ROWS);
+  const int32_t target = menu_round_list_scroll(prv_selected(menu) / prv_columns(menu),
+                                                prv_row_count(menu), menu->row_height, EDGE_ROWS);
   prv_unschedule(&menu->glide);
   layer_mark_dirty(&menu->layer);
   if (animated && (target != menu->list_pos)) {
@@ -759,9 +828,10 @@ static void prv_show_level(PillActionMenu *menu) {
 // ---------------------------------------------------------------------------------------------
 // Navigation
 
-static void prv_move(PillActionMenu *menu, int16_t rows) {
+//! Moves the selection \a items on, stopping at the ends
+static void prv_move(PillActionMenu *menu, int16_t items) {
   uint16_t *selected = &menu->selected[menu->depth - 1];
-  const int32_t target = (int32_t)*selected + rows;
+  const int32_t target = (int32_t)*selected + items;
   if (((target < 0) || (target >= prv_count(menu))) &&
       (sys_shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked)) {
     // Already at the end: a pulse, as menus give there if asked to
