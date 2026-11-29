@@ -3343,3 +3343,186 @@ void test_activity__reboot_after_dst_end_keeps_today(void) {
   ASSERT_EQUAL_METRIC_HISTORY(ActivityMetricStepCount,
                               ((const uint32_t[ACTIVITY_HISTORY_DAYS]){1234, 0, 0, 0, 0, 0, 0}));
 }
+
+// ---------------------------------------------------------------------------------------
+// Deep sleep of the nights
+
+//! Adds a finished sleep session, as the algorithm does, from minutes after midnight today
+static void prv_add_sleep_session(ActivitySessionType type, int start_min, uint16_t length_min) {
+  ActivitySession session = {
+    .type = type,
+    .start_utc = time_util_get_midnight_of(pbl_realtime()) + start_min * PBL_SEC_PER_MIN,
+    .length_min = length_min,
+  };
+  activity_sessions_prv_add_activity_session(&session);
+}
+
+//! Last night as the Health app test has it: asleep from 22:00 to 1:00, awake half an hour,
+//! asleep again to 6:30, then a nap at 14:00. The restful sessions at 4:00 and 4:43 are 3
+//! minutes apart, so one stretch.
+static void prv_add_last_night(void) {
+  prv_add_sleep_session(ActivitySessionType_Sleep, -120, 180);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, -60, 30);
+  prv_add_sleep_session(ActivitySessionType_Sleep, 90, 300);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 120, 40);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 163, 10);
+  prv_add_sleep_session(ActivitySessionType_Nap, 840, 40);
+  prv_add_sleep_session(ActivitySessionType_RestfulNap, 850, 15);
+}
+
+static const uint16_t s_last_night_spans[][2] = {{60, 30}, {210, 53}, {490, 15}};
+
+static void prv_assert_deep_spans(const ActivitySleepDeepSpans *spans, const uint16_t exp[][2],
+                                  int exp_count) {
+  for (int i = 0; i < ACTIVITY_SLEEP_DEEP_SPANS_MAX; i++) {
+    const uint16_t start = (i < exp_count) ? exp[i][0] : 0;
+    const uint16_t length = (i < exp_count) ? exp[i][1] : 0;
+    cl_assert_equal_i(spans->spans[i].start_min, start);
+    cl_assert_equal_i(spans->spans[i].length_min, length);
+  }
+}
+
+//! Asserts the nights kept: \a night's spans \a days_ago days ago, none on the other nights
+static void prv_assert_deep_sleep_history(int days_ago, const uint16_t exp[][2], int exp_count) {
+  ActivitySleepDeepSpans history[ACTIVITY_HISTORY_DAYS];
+  cl_assert(activity_get_sleep_deep_spans(ACTIVITY_HISTORY_DAYS, history));
+  for (int i = 0; i < ACTIVITY_HISTORY_DAYS; i++) {
+    prv_assert_deep_spans(&history[i], exp, (i == days_ago) ? exp_count : 0);
+  }
+}
+
+static void prv_assert_no_deep_sleep_history(void) {
+  prv_assert_deep_sleep_history(-1, nullptr, 0);
+}
+
+void test_activity__sleep_deep_spans_last_night(void) {
+  // None before there is sleep
+  prv_assert_no_deep_sleep_history();
+
+  // In minutes of the night's sleep: the awake half hour takes up none of it
+  prv_add_last_night();
+  prv_assert_deep_sleep_history(0, s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+
+  // Only the entries asked for are written
+  ActivitySleepDeepSpans history[2] = {{}, {.spans = {{1, 1}}}};
+  cl_assert(activity_get_sleep_deep_spans(1, history));
+  prv_assert_deep_spans(&history[0], s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+  cl_assert_equal_i(history[1].spans[0].length_min, 1);
+
+  // Sleep ending after 9pm is tonight's, the night ending tomorrow
+  prv_add_sleep_session(ActivitySessionType_Sleep, 20 * 60 + 50, 30);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 21 * 60 + 5, 10);
+  prv_assert_deep_sleep_history(0, s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+}
+
+void test_activity__sleep_deep_spans_most_stretches(void) {
+  // Eight stretches of deep sleep in one sleep: the closest are merged down to the most kept
+  prv_add_sleep_session(ActivitySessionType_Sleep, -120, 480);
+  const int starts[] = {-110, -80, -40, 0, 50, 100, 200, 300};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(starts); i++) {
+    prv_add_sleep_session(ActivitySessionType_RestfulSleep, starts[i], 20);
+  }
+  // Gaps of 10, 20, 20, 30, 30, 100 and 80 minutes: the 10 goes with the seventh, the first 20
+  // with the eighth
+  const uint16_t exp[][2] = {{10, 90}, {120, 20}, {170, 20}, {220, 20}, {320, 20}, {420, 20}};
+  _Static_assert(PBL_ARRAY_SIZE(exp) == ACTIVITY_SLEEP_DEEP_SPANS_MAX, "");
+  prv_assert_deep_sleep_history(0, exp, PBL_ARRAY_SIZE(exp));
+}
+
+void test_activity__sleep_deep_spans_day_rollover(void) {
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+
+  // At midnight the night's sessions are pruned, its deep sleep kept as the night before
+  prv_add_last_night();
+  prv_advance_by_days(1);
+  uint32_t num_sessions = ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT;
+  ActivitySession sessions[ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT];
+  cl_assert(activity_get_sessions(&num_sessions, sessions));
+  cl_assert_equal_i(num_sessions, 0);
+  prv_assert_deep_sleep_history(1, s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+
+  // A night without deep sleep keeps none, and moves the one before back
+  prv_add_sleep_session(ActivitySessionType_Sleep, 0, 360);
+  prv_advance_by_days(1);
+  prv_assert_deep_sleep_history(2, s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+
+  // Kept as long as the sleep totals are
+  prv_advance_by_days(ACTIVITY_HISTORY_DAYS - 3);
+  prv_assert_deep_sleep_history(ACTIVITY_HISTORY_DAYS - 1, s_last_night_spans,
+                                PBL_ARRAY_SIZE(s_last_night_spans));
+}
+
+void test_activity__sleep_deep_spans_pruned(void) {
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+
+  // Past the history the night is gone
+  prv_add_last_night();
+  prv_advance_by_days(ACTIVITY_HISTORY_DAYS);
+  prv_assert_no_deep_sleep_history();
+
+  // A night on the same key, ACTIVITY_HISTORY_DAYS later, takes its place
+  const uint16_t exp[][2] = {{30, 25}};
+  prv_add_sleep_session(ActivitySessionType_Sleep, 0, 360);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 30, 25);
+  prv_advance_by_days(1);
+  prv_assert_deep_sleep_history(1, exp, PBL_ARRAY_SIZE(exp));
+}
+
+void test_activity__sleep_deep_spans_reinit(void) {
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+
+  // Kept across a reboot
+  prv_add_last_night();
+  prv_advance_by_days(1);
+  activity_stop_tracking();
+  fake_sys_work_callbacks_invoke_pending();
+  prv_activity_init_and_set_enabled(true);
+  prv_assert_deep_sleep_history(1, s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+
+  // A night whose end the watch was off at is kept from its stored sessions as it starts again
+  const uint16_t exp[][2] = {{30, 25}};
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+  prv_add_sleep_session(ActivitySessionType_Sleep, 0, 360);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 30, 25);
+  // A minute for the sessions to be saved
+  prv_feed_canned_accel_data(PBL_SEC_PER_MIN, 0, ActivitySleepStateAwake);
+  activity_stop_tracking();
+  fake_sys_work_callbacks_invoke_pending();
+  fake_rtc_increment_time(2 * PBL_SEC_PER_DAY);
+  prv_activity_init_and_set_enabled(true);
+
+  ActivitySleepDeepSpans history[4];
+  cl_assert(activity_get_sleep_deep_spans(PBL_ARRAY_SIZE(history), history));
+  prv_assert_deep_spans(&history[0], nullptr, 0);
+  prv_assert_deep_spans(&history[1], nullptr, 0);
+  prv_assert_deep_spans(&history[2], exp, PBL_ARRAY_SIZE(exp));
+  prv_assert_deep_spans(&history[3], s_last_night_spans, PBL_ARRAY_SIZE(s_last_night_spans));
+}
+
+void test_activity__sleep_deep_spans_other_format(void) {
+  // A record of another size, or of another night than its key is read for, is not a night's
+  const uint16_t today = time_util_get_day(pbl_realtime());
+  struct pbl_settings_file *file = activity_private_settings_open();
+  ActivitySettingsKey key =
+      ActivitySettingsKeySleepDeepSpansFirst + (today - 1) % ACTIVITY_HISTORY_DAYS;
+  const uint8_t other_size[sizeof(ActivitySettingsSleepDeepSpans) - 2] = {1, 2, 3, 4};
+  cl_assert_equal_i(pbl_settings_set(file, &key, sizeof(key), other_size, sizeof(other_size)), 0);
+  key = ActivitySettingsKeySleepDeepSpansFirst + (today - 2) % ACTIVITY_HISTORY_DAYS;
+  const ActivitySettingsSleepDeepSpans other_night = {.day = today - 32, .spans = {{{10, 20}}}};
+  cl_assert_equal_i(pbl_settings_set(file, &key, sizeof(key), &other_night, sizeof(other_night)),
+                    0);
+  activity_private_settings_close(file);
+  prv_assert_no_deep_sleep_history();
+
+  // Read for the night it is of, it is
+  key = ActivitySettingsKeySleepDeepSpansFirst + (today - 3) % ACTIVITY_HISTORY_DAYS;
+  const ActivitySettingsSleepDeepSpans night = {.day = today - 3, .spans = {{{10, 20}}}};
+  file = activity_private_settings_open();
+  cl_assert_equal_i(pbl_settings_set(file, &key, sizeof(key), &night, sizeof(night)), 0);
+  activity_private_settings_close(file);
+  prv_assert_deep_sleep_history(3, (const uint16_t[][2]){{10, 20}}, 1);
+}
