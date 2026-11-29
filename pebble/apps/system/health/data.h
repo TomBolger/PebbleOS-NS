@@ -186,9 +186,9 @@ int32_t health_data_steps_get_monthly_average(HealthData *health_data);
 //! @return A pointer to historical sleep data
 int32_t *health_data_sleep_get(HealthData *health_data);
 
-//! Get the current sleep length
+//! Get last night's sleep length, none if there was no sleep in the night that ended today
 //! @param health_data A pointer to the health data to use
-//! @return the current sleep length
+//! @return last night's sleep length
 int32_t health_data_current_sleep_get(HealthData *health_data);
 
 //! Gets the typical sleep duration for the current weekday
