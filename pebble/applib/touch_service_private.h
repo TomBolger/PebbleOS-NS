@@ -29,4 +29,6 @@ void touch_service_state_init(TouchServiceState *state);
 //! is used by system components that must observe touch alongside any app
 //! subscriber. The system handler runs before the app's raw handler. Pass a
 //! NULL handler to clear the slot. Independent of touch_service_unsubscribe().
-void touch_service_set_system_handler(TouchServiceHandler handler, void *context);
+//! @return false when the current task has no touch service (a watchface or a
+//! worker), so the handler was not set.
+bool touch_service_set_system_handler(TouchServiceHandler handler, void *context);
