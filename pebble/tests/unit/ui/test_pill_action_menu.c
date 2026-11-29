@@ -25,6 +25,7 @@
 #include <pebble/applib/ui/window_private.h>
 #include <pebble/applib/ui/window_stack.h>
 #include <pebble/applib/ui/window_stack_private.h>
+#include <pebble/process_state/app_state/app_state.h>
 #include <pebble/shell/prefs.h>
 #include <stubs_compiled_with_legacy2_sdk.h>
 
@@ -186,6 +187,10 @@ static Window *s_pushed_window;
 static const WindowTransitionImplementation *s_pop_transition;
 static int s_num_renders;
 
+WindowStack *app_state_get_window_stack(void) {
+  return &s_stack;
+}
+
 Window *window_stack_get_top_window(WindowStack *window_stack) {
   return s_pushed_window ?: s_top_window;
 }
@@ -267,6 +272,13 @@ bool animation_set_implementation(Animation *animation,
                                   const AnimationImplementation *implementation) {
   ((AnimationPrivate *)animation)->implementation = implementation;
   return true;
+}
+
+// The framebuffer the app draws to: an app built for a smaller display draws to one that size
+static GSize s_framebuffer_size;
+
+GSize graphics_context_get_framebuffer_size(GContext *ctx) {
+  return s_framebuffer_size;
 }
 
 static bool s_dark_mode;
@@ -436,6 +448,7 @@ PBL_TEST_SETUP(pill_action_menu) {
   s_num_renders = 0;
   s_num_appears = 0;
   s_dark_mode = false;
+  s_framebuffer_size = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
   s_performed = nullptr;
   s_closed_with = nullptr;
   s_next_root = nullptr;
@@ -740,4 +753,63 @@ PBL_TEST(pill_action_menu, needs_a_window_to_open_over) {
   pbl_test_assert(!prv_push_over(nullptr));
   pbl_test_assert(!s_pushed_window);
   pbl_test_assert_eq(s_num_did_close, 0);
+}
+
+// As apps open action menus
+/////////////////////
+
+PBL_TEST(pill_action_menu, apps_get_it_from_the_action_menu_api) {
+  s_top_window = &s_window;
+  ActionMenu *action_menu = app_action_menu_open(&s_config);
+  pbl_test_assert(action_menu && action_menu_is_hosted(action_menu));
+  pbl_test_assert(s_pushed_window && (s_pushed_window != &s_window));
+  s_click_window = s_pushed_window;
+  prv_finish_transition();
+  prv_click(BUTTON_ID_BACK);
+  prv_finish_transition();
+  pbl_test_assert_eq(s_num_did_close, 1);
+}
+
+PBL_TEST(pill_action_menu, apps_get_the_action_menu_window_with_nothing_to_open_over) {
+  ActionMenu *action_menu = app_action_menu_open(&s_config);
+  pbl_test_assert(action_menu && !action_menu_is_hosted(action_menu));
+  pbl_test_assert(!s_pushed_window);
+  // The ActionMenu window ends as it unloads
+  Window *window = (Window *)action_menu;
+  window->window_handlers.unload(window);
+  pbl_test_assert_eq(s_num_did_close, 1);
+}
+
+PBL_TEST(pill_action_menu, apps_built_for_a_smaller_display_get_the_action_menu_window) {
+  // A Chalk app on a bigger round display draws to a 180 px framebuffer
+  s_framebuffer_size = GSize(180, 180);
+  s_top_window = &s_window;
+  ActionMenu *action_menu = app_action_menu_open(&s_config);
+  pbl_test_assert(action_menu && !action_menu_is_hosted(action_menu));
+  pbl_test_assert(!s_pushed_window);
+  Window *window = (Window *)action_menu;
+  window->window_handlers.unload(window);
+  pbl_test_assert_eq(s_num_did_close, 1);
+}
+
+PBL_TEST(pill_action_menu, apps_can_nest_levels_deeply) {
+  // A chain of eight levels, each the only item of the one above
+  ActionMenuLevel *levels[8];
+  for (int i = 0; i < 8; i++) {
+    levels[i] = prv_create_level(1);
+    if (i > 0) {
+      levels[i - 1]->items[0] = (ActionMenuItem){.label = "More", .next_level = levels[i]};
+      levels[i]->parent_level = levels[i - 1];
+    }
+  }
+  levels[7]->items[0] = (ActionMenuItem){.label = "Action", .perform_action = prv_perform};
+  s_config.root_level = levels[0];
+  pbl_test_assert(prv_open());
+  for (int i = 0; i < 8; i++) {
+    prv_click(BUTTON_ID_SELECT);
+  }
+  pbl_test_assert(s_performed == &levels[7]->items[0]);
+  for (int i = 0; i < 8; i++) {
+    free(levels[i]);
+  }
 }

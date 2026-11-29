@@ -6,6 +6,7 @@
 #include <applib/applib_malloc.auto.h>
 #include <pebble/applib/ui/action_menu_window.h>
 #include <pebble/applib/ui/action_menu_window_private.h>
+#include <pebble/applib/ui/pill_action_menu.h>
 #include <pebble/applib/ui/status_bar_layer.h>
 #include <pebble/applib/ui/window.h>
 #include <pebble/applib/ui/window_stack.h>
@@ -511,5 +512,13 @@ WindowStack *action_menu_get_window_stack(ActionMenu *action_menu) {
 }
 
 ActionMenu *app_action_menu_open(ActionMenuConfig *config) {
-  return action_menu_open(app_state_get_window_stack(), config);
+  WindowStack *window_stack = app_state_get_window_stack();
+#if PBL_ROUND
+  // Apps get the round action menu the system's own menus have
+  ActionMenu *pill_action_menu = pill_action_menu_push(window_stack, config);
+  if (pill_action_menu) {
+    return pill_action_menu;
+  }
+#endif
+  return action_menu_open(window_stack, config);
 }

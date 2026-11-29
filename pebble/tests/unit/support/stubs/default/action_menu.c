@@ -102,3 +102,7 @@ PBL_WEAK ActionMenu *action_menu_open_hosted(WindowStack *window_stack, ActionMe
 PBL_WEAK WindowStack *action_menu_get_window_stack(ActionMenu *action_menu) {
   return nullptr;
 }
+
+PBL_WEAK ActionMenu *pill_action_menu_push(WindowStack *window_stack, ActionMenuConfig *config) {
+  return nullptr;
+}
