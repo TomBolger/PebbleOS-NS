@@ -962,12 +962,16 @@ static void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuIt
   PBL_ASSERTN(data->item);
 
   const KeyboardConfig config = {
-    .title = "Reply",
+    /// Title above the reply typed on the touch keyboard
+    .title = pbl_i18n_get("Reply", data),
     .on_submit = prv_keyboard_submit,
     .on_cancel = prv_keyboard_cancel,
     .context = data,
   };
-  if (!keyboard_window_push(&config)) {
+  // The keyboard keeps a copy of the title
+  const bool pushed = (keyboard_window_push(&config) != nullptr);
+  pbl_i18n_free_all(data);
+  if (!pushed) {
     prv_keyboard_cancel(data);
   }
 }
