@@ -33,6 +33,7 @@
 #include <applib/ui/property_animation.h>
 #include <applib/ui/ui.h>
 #include <apps/system/timeline/animations.h>
+#include <apps/system/workout/utils.h>
 #include <resource/resource_ids.auto.h>
 
 #if PBL_ROUND
@@ -1365,6 +1366,7 @@ static void prv_animate_section(HealthOrbitView *view, HealthOrbitSection sectio
   Transition transition = {};
   view->section = section;
   if (section == HealthOrbitSectionWorkout) {
+    workout_utils_note_app_opened();
     // Its card shows the workout going on from its first frame
     health_data_update_workout(view->health_data);
   }
@@ -1628,6 +1630,7 @@ static void prv_show_section(HealthOrbitView *view, HealthOrbitSection section) 
   prv_finish(view);
   view->section = section;
   if (section == HealthOrbitSectionWorkout) {
+    workout_utils_note_app_opened();
     health_data_update_workout(view->health_data);
   }
   prv_rest(view);
@@ -1949,6 +1952,8 @@ static void prv_workout_back(HealthOrbitView *view) {
 static void prv_show_workout(HealthOrbitView *view, bool end) {
   prv_finish(view);
   view->section = HealthOrbitSectionWorkout;
+  // Opened as the Workout app, with what the app does as it opens
+  workout_utils_note_app_opened();
   health_data_update_workout(view->health_data);
   const HealthWorkoutData *workout = health_data_workout_get(view->health_data);
   if (workout->state == HealthWorkoutStateRunning || workout->state == HealthWorkoutStatePaused) {
