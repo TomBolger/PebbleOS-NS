@@ -38,15 +38,24 @@ time_t pbl_realtime(void) {
   return NOW;
 }
 
+//! What the watch counted itself on each day before today
+static int32_t s_watch_history_value;
+
 bool activity_get_metric(ActivityMetric metric, uint32_t history_len, int32_t *history) {
-  *history = 0;
+  for (uint32_t i = 0; i < history_len; i++) {
+    history[i] = i ? s_watch_history_value : 0;
+  }
   return true;
 }
 
 int s_metric_updated_count = 0;
+static ActivityMetric s_metric_updated;
+static int32_t s_metric_updated_value;
 void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday day, int32_t value) {
   printf("s_metric_updated_count: %d\n", s_metric_updated_count);
   s_metric_updated_count++;
+  s_metric_updated = metric;
+  s_metric_updated_value = value;
 }
 
 // Setup
@@ -56,6 +65,7 @@ PBL_TEST_SETUP(health_db) {
   fake_settings_reset();
   health_db_init();
   s_metric_updated_count = 0;
+  s_watch_history_value = 0;
 }
 
 PBL_TEST_TEARDOWN(health_db) {
@@ -247,6 +257,26 @@ PBL_TEST(health_db, movement_data) {
       !health_db_get_typical_value(ActivityMetricActiveKCalories, PBL_MONDAY, &val_out));
 
   pbl_test_assert(!health_db_get_typical_value(ActivityMetricDistanceMeters, PBL_MONDAY, &val_out));
+}
+
+PBL_TEST(health_db, movement_data_keeps_what_the_watch_counted_more_of) {
+  // Yesterday the watch counted 3000 of each, more than the phone has of all but two
+  s_watch_history_value = 3000;
+  const char *key = "sunday_movementData";
+  pbl_test_assert_eq(health_db_insert((uint8_t *)key, strlen(key), (uint8_t *)s_movement_data,
+                                      sizeof(s_movement_data)),
+                     0);
+  pbl_test_assert_eq(s_metric_updated_count, 2);
+  pbl_test_assert_eq(s_metric_updated, ActivityMetricDistanceMeters);
+  pbl_test_assert_eq(s_metric_updated_value, s_movement_data[MD_Distance]);
+
+  // Today's values are the activity service's to keep, as before
+  s_metric_updated_count = 0;
+  key = "monday_movementData";
+  pbl_test_assert_eq(health_db_insert((uint8_t *)key, strlen(key), (uint8_t *)s_movement_data,
+                                      sizeof(s_movement_data)),
+                     0);
+  pbl_test_assert_eq(s_metric_updated_count, NUM_CURRENT_MOVEMENT_METRICS);
 }
 
 PBL_TEST(health_db, sleep_data) {
