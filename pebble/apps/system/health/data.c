@@ -524,6 +524,18 @@ static PBL_NOINLINE int32_t prv_metric_on_day(ActivityMetric metric, int days_ag
 //! Reads what a day before today has beyond the history the health data keeps, apart from the
 //! drawing that shows today's, which has it all
 static PBL_NOINLINE void prv_load_past_day(HealthDayData *day) {
+  day->calories = prv_metric_on_day(ActivityMetricActiveKCalories, day->days_ago) +
+                  prv_metric_on_day(ActivityMetricRestingKCalories, day->days_ago);
+  // Times of day are kept as they are, before midnight negative
+  int32_t history[HEALTH_DATA_NUM_DAYS] = {};
+  if (day->sleep > 0 &&
+      activity_get_metric(ActivityMetricSleepEnterAtSeconds, day->days_ago + 1, history)) {
+    day->sleep_start = history[day->days_ago];
+  }
+  if (day->sleep > 0 &&
+      activity_get_metric(ActivityMetricSleepExitAtSeconds, day->days_ago + 1, history)) {
+    day->sleep_end = history[day->days_ago];
+  }
   day->distance_meters = prv_metric_on_day(ActivityMetricDistanceMeters, day->days_ago);
   day->active_seconds = prv_metric_on_day(ActivityMetricActiveSeconds, day->days_ago);
 
@@ -553,8 +565,11 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
       .typical_steps = health_data_steps_get_cur_wday_average(health_data),
       .distance_meters = health_data->current_distance_meters,
       .active_seconds = health_data->current_active_seconds,
+      .calories = health_data->current_calories,
       .sleep = health_data_current_sleep_get(health_data),
       .deep_sleep = health_data->deep_sleep,
+      .sleep_start = health_data->sleep_start,
+      .sleep_end = health_data->sleep_end,
       .typical_sleep = health_data->typical_sleep,
     };
 #if PBL_ROUND
