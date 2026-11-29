@@ -156,6 +156,34 @@ void test_touch__reset_clears_state(void) {
   prv_assert_touch_event(TouchEvent_Touchdown, 50, 50);
 }
 
+// Declared in syscall/syscall.h; in the test build DEFINE_SYSCALL is a plain function.
+void sys_touch_reset(void);
+
+void test_touch__subscribe_reset_ends_contact_with_liftoff(void) {
+  // A subscriber arriving mid-contact must not swallow the contact's Liftoff: the Touchdown was
+  // already delivered, and the backlight hold and idle timeout wait for it to end.
+  touch_handle_update(TouchState_FingerDown, 30, 40);
+  touch_handle_update(TouchState_FingerDown, 35, 45);
+  fake_event_reset_count();
+
+  sys_touch_reset();
+  cl_assert_equal_i(fake_event_get_count(), 1);
+  prv_assert_touch_event(TouchEvent_Liftoff, 35, 45);
+
+  // The finger still down starts a new gesture, and its lift ends it.
+  touch_handle_update(TouchState_FingerDown, 36, 46);
+  prv_assert_touch_event(TouchEvent_Touchdown, 36, 46);
+  touch_handle_update(TouchState_FingerUp, 36, 46);
+  prv_assert_touch_event(TouchEvent_Liftoff, 36, 46);
+  cl_assert_equal_i(fake_event_get_count(), 3);
+}
+
+void test_touch__subscribe_reset_without_contact_is_silent(void) {
+  fake_event_reset_count();
+  sys_touch_reset();
+  cl_assert_equal_i(fake_event_get_count(), 0);
+}
+
 void test_touch__subscriber_enables_sensor(void) {
   cl_assert(s_add_subscriber_cb != nullptr);
   cl_assert(s_remove_subscriber_cb != nullptr);
