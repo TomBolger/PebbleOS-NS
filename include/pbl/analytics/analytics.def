@@ -162,3 +162,6 @@ PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_irq_count)
 PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_count)
 PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_late_count)
 PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_latency_max_ms)
+// Touch events KernelMain handled since the previous heartbeat, and the longest one waited for it
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_delivered_count)
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_event_latency_max_ms)
