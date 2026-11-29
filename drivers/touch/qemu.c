@@ -47,6 +47,7 @@ void pbl_touch_qemu_irq_handler(const struct pbl_touch_qemu *qemu) {
     return;
   }
 
+  pbl_touch_irq(&qemu->touch, &pbl_sys_workq);
   qemu->state->work_pending = pbl_sys_work_call_from_isr(prv_work, (void *)qemu);
 }
 
