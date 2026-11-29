@@ -4,6 +4,9 @@
 #include "notifications.h"
 
 #include <pbl/i18n/i18n.h>
+#include <pbl/services/notifications/notification_storage.h>
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
 #include <pbl/pp/session.h>
 #include <pbl/services/timeline/timeline_actions.h>
 
@@ -31,3 +34,17 @@ bool notifications_clear_history(void) {
   timeline_actions_dismiss_all_stored();
   return false;
 }
+#else
+const char *notifications_clear_row_label(void) {
+  return pbl_i18n_noop("Clear All");
+}
+
+const char *notifications_clear_question(void) {
+  return pbl_i18n_noop("Clear history?");
+}
+
+bool notifications_clear_history(void) {
+  notification_storage_reset_and_init();
+  return true;
+}
+#endif

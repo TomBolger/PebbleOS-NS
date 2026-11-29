@@ -10,6 +10,14 @@ pbl_clar_test(test_notifications_shade
 pbl_clar_test(test_notifications_clear
   SOURCES
     pebble/apps/system/notifications_clear.c
+  DEFINES CONFIG_NOTIFICATION_MIRROR=1
+  OVERRIDES dummy_board
+)
+
+pbl_clar_test(test_notifications_clear_stock
+  SOURCE test_notifications_clear.c
+  SOURCES
+    pebble/apps/system/notifications_clear.c
   OVERRIDES dummy_board
 )
 
