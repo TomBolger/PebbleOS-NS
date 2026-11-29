@@ -105,5 +105,6 @@ ActionMenu *pill_action_menu_open_from_banner(const PillActionMenuBannerConfig *
 //! the menu's colours are its highlight: the background for the circle and the selected row, the
 //! foreground for the selected row's text, each where it shows against what it is drawn on. The
 //! labels are Gothic 24 bold, 18 bold where they don't fit.
-//! @return the hosted action menu, or NULL if it could not open, e.g. with no window to open over
+//! @return the hosted action menu, or NULL if it could not open, e.g. with no window to open over,
+//! or from an app that draws to a framebuffer smaller than the display
 ActionMenu *pill_action_menu_push(WindowStack *window_stack, ActionMenuConfig *menu_config);
