@@ -297,6 +297,7 @@ static PBL_NOINLINE void prv_minimal_event_handler(PebbleEvent *e) {
 
 #ifdef CONFIG_TOUCH
     case PEBBLE_TOUCH_EVENT: {
+      touch_event_delivered();
       // Raw touches only navigate (and hold the backlight) while the
       // interaction session is active; unarmed contact on the idle watchface
       // stays fully inert. Release on liftoff ungated so the refcount can't
