@@ -1535,49 +1535,41 @@ void test_health_orbit_view__render_steps_week_moving(void) {
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
-//! Checks the selection's frame \a elapsed into its move from \a from to \a to is within a row of
-//! \a y
-static void prv_check_selection_frame(GRect from, GRect to, int16_t elapsed, int16_t y) {
-  const GRect frame = prv_ease_out_frame(from, to, elapsed, MENU_SELECTION_MS);
-  cl_assert_equal_i(frame.origin.x, to.origin.x);
-  cl_assert_equal_i(frame.size.w, to.size.w);
-  cl_assert_equal_i(frame.size.h, to.size.h);
-  cl_assert(PBL_ABS(frame.origin.y - y) <= 1);
-}
-
-void test_health_orbit_view__kinds_selection_eases_out_without_bouncing(void) {
-  const GRect run = GRect(0, 100, 260, 44);
-  const GRect walk = GRect(0, 146, 260, 44);
-  prv_check_selection_frame(run, walk, 0, 100);
-  prv_check_selection_frame(run, walk, MENU_SELECTION_MS, 146);
-  prv_check_selection_frame(walk, run, 0, 146);
-  prv_check_selection_frame(walk, run, MENU_SELECTION_MS, 100);
-  // It never goes back or past the row it lands on, and slows as it nears it
-  int16_t last_y = run.origin.y;
-  int16_t last_step = INT16_MAX;
-  for (int16_t elapsed = 25; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
-    const GRect frame = prv_ease_out_frame(run, walk, elapsed, MENU_SELECTION_MS);
-    cl_assert(frame.origin.y >= last_y);
-    cl_assert(frame.origin.y <= walk.origin.y);
-    cl_assert(frame.origin.y - last_y <= last_step + 1);
-    last_step = frame.origin.y - last_y;
-    last_y = frame.origin.y;
-  }
-  last_y = walk.origin.y;
-  for (int16_t elapsed = 25; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
-    const GRect frame = prv_ease_out_frame(walk, run, elapsed, MENU_SELECTION_MS);
-    cl_assert(frame.origin.y <= last_y);
-    cl_assert(frame.origin.y >= run.origin.y);
-    last_y = frame.origin.y;
+void test_health_orbit_view__kinds_selection_glides_without_passing_its_row(void) {
+  // Down and Up a row, frame by frame: it eases in, goes most of the way in the middle frames,
+  // and eases out onto the row from behind, never back or past it
+  const int16_t pitch = HEALTH_WORKOUT_KIND_ROW_PITCH;
+  const uint32_t duration = interpolate_moook_custom_duration(&s_glide);
+  const int num_frames = duration / ANIMATION_TARGET_FRAME_INTERVAL_MS;
+  for (int sign = -1; sign <= 1; sign += 2) {
+    int16_t last = 0;
+    int16_t steps[16] = {};
+    for (int i = 1; i <= num_frames; i++) {
+      const int32_t normalized = (int64_t)i * ANIMATION_NORMALIZED_MAX / num_frames;
+      const int16_t at = prv_glide_curve(normalized, 0, sign * pitch);
+      cl_assert(sign * at >= sign * last);
+      cl_assert(sign * at <= pitch);
+      steps[i - 1] = sign * (at - last);
+      last = at;
+    }
+    cl_assert_equal_i(last, sign * pitch);
+    int biggest = 0;
+    for (int i = 1; i < num_frames; i++) {
+      biggest = (steps[i] > steps[biggest]) ? i : biggest;
+    }
+    // Slow off the row and onto the next, quick between
+    cl_assert(biggest > 0 && biggest < num_frames - 1);
+    cl_assert(steps[0] < steps[biggest] / 4);
+    cl_assert(steps[num_frames - 1] < steps[biggest] / 4);
   }
 }
 
-//! Renders the kinds with their selection \a elapsed into its move from \a from to \a to, and
+//! Renders the kinds with their selection \a eighths of the way from \a from to \a to, and
 //! checks the kinds' pills are drawn over it
-static void prv_render_kinds_moving(int from, int to, int16_t elapsed) {
+static void prv_render_kinds_moving(int from, int to, int eighths) {
   s_view->selection_from = from;
   s_view->week_selection = to;
-  s_view->selection_travel = elapsed;
+  s_view->selection_travel = (to - from) * HEALTH_WORKOUT_KIND_ROW_PITCH * eighths / 8;
   window_render(&s_view->window, &s_ctx);
   const GSize display = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
   for (int i = 0; i < HEALTH_WORKOUT_NUM_KINDS; i++) {
@@ -1595,10 +1587,10 @@ void test_health_orbit_view__render_workout_kinds_moving_down(void) {
   prv_render_workout();
   prv_select_click_handler(nullptr, s_view);
   prv_rest(s_view);
-  for (int16_t elapsed = 0; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
-    prv_render_kinds_moving(0, 1, elapsed);
+  for (int eighths = 0; eighths <= 8; eighths++) {
+    prv_render_kinds_moving(0, 1, eighths);
   }
-  prv_render_kinds_moving(0, 1, 50);
+  prv_render_kinds_moving(0, 1, 4);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 
@@ -1607,10 +1599,10 @@ void test_health_orbit_view__render_workout_kinds_moving_up(void) {
   prv_render_workout();
   prv_select_click_handler(nullptr, s_view);
   prv_rest(s_view);
-  for (int16_t elapsed = 0; elapsed <= MENU_SELECTION_MS; elapsed += 25) {
-    prv_render_kinds_moving(1, 0, elapsed);
+  for (int eighths = 0; eighths <= 8; eighths++) {
+    prv_render_kinds_moving(1, 0, eighths);
   }
-  prv_render_kinds_moving(1, 0, 50);
+  prv_render_kinds_moving(1, 0, 4);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
 

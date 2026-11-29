@@ -959,31 +959,16 @@ static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) 
   };
 }
 
-//! The kinds of workout's selection eases out from the row it leaves to the row it lands on, as
-//! quickly as the round pill menus glide to their selection
-#define MENU_SELECTION_MS 150
-
-//! \a from, as far towards \a to as an ease out curve is \a elapsed of \a duration along
-static GRect prv_ease_out_frame(GRect from, GRect to, int32_t elapsed, int32_t duration) {
-  const int32_t normalized =
-      (PBL_CLAMP(elapsed, 0, duration) * ANIMATION_NORMALIZED_MAX) / duration;
-  const int32_t progress = animation_timing_curve(normalized, AnimationCurveEaseOut);
-  return GRect(from.origin.x, interpolate_int16(progress, from.origin.y, to.origin.y), from.size.w,
-               interpolate_int16(progress, from.size.h, to.size.h));
-}
-
 //! The selection's pill: round its row as it comes and goes with it, and moving between the rows
 //! as the list's selection moves
 static MenuRoundShape prv_selection_pill(
     HealthOrbitView *view, const MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1]) {
   const GSize display = view->layer.bounds.size;
   if (view->list == HealthOrbitListWorkoutKinds && view->selection_from != view->week_selection) {
-    const GRect to = health_orbit_kind_row_frame(display, view->week_selection);
-    const GRect frame =
-        prv_ease_out_frame(health_orbit_kind_row_frame(display, view->selection_from), to,
-                           view->selection_travel, MENU_SELECTION_MS);
+    GRect frame = health_orbit_kind_row_frame(display, view->selection_from);
+    frame.origin.y += view->selection_travel;
     MenuRoundShape pill = {};
-    menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, to.size.h, 0, &pill);
+    menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, frame.size.h, 0, &pill);
     return pill;
   }
   // Between the rows it is on, where the days rest before and after they scroll
@@ -1107,6 +1092,19 @@ static const MoookConfig s_turn_back = {
   .num_frames_mid = 1,
 };
 
+//! The kinds of workout's selection glides to its row in Moook steps: easing in, quick, easing
+//! out onto the row from behind rather than past it, where it would show round the kinds' pills
+static const int32_t s_glide_in[] = {0, 4};
+static const int32_t s_glide_out[] = {9, 3, 1, 0};
+static const MoookConfig s_glide = {
+  .frames_in = s_glide_in,
+  .num_frames_in = PBL_ARRAY_SIZE(s_glide_in),
+  .frames_out = s_glide_out,
+  .num_frames_out = PBL_ARRAY_SIZE(s_glide_out),
+  .num_frames_mid = 1,
+  .no_bounce_back = true,
+};
+
 static int64_t prv_sweep_back_curve(int32_t normalized, int64_t from, int64_t to) {
   return interpolate_moook_custom(normalized, from, to, &s_sweep_back);
 }
@@ -1138,9 +1136,8 @@ static int64_t prv_shrink_curve(int32_t normalized, int64_t from, int64_t to) {
                                   to);
 }
 
-//! Straight from \a from to \a to, for a value the drawing times itself by
-static int64_t prv_linear_curve(int32_t normalized, int64_t from, int64_t to) {
-  return from + ((to - from) * normalized) / ANIMATION_NORMALIZED_MAX;
+static int64_t prv_glide_curve(int32_t normalized, int64_t from, int64_t to) {
+  return interpolate_moook_custom(normalized, from, to, &s_glide);
 }
 
 static int64_t prv_moook_curve(int32_t normalized, int64_t from, int64_t to) {
@@ -1652,9 +1649,9 @@ static void prv_move_selection(HealthOrbitView *view, bool down) {
   view->week_selection = next;
   view->selection_travel = 0;
   if (view->list == HealthOrbitListWorkoutKinds) {
-    // Eased in the drawing
-    prv_add_int16(&transition, &view->selection_travel, MENU_SELECTION_MS, 0, MENU_SELECTION_MS,
-                  prv_linear_curve);
+    prv_add_int16(&transition, &view->selection_travel,
+                  (next - view->selection_from) * prv_list_pitch(view), 0,
+                  interpolate_moook_custom_duration(&s_glide), prv_glide_curve);
     prv_play(view, &transition);
     return;
   }
