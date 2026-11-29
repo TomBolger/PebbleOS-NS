@@ -971,12 +971,18 @@ static MenuRoundShape prv_selection_pill(
     menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, frame.size.h, 0, &pill);
     return pill;
   }
-  // Between the rows it is on, where the days rest before and after they scroll
+  // How far it is from the row it was on, as it moves along the days less as far as they scrolled
+  const int16_t pitch = prv_list_pitch(view);
   const int from = view->selection_from - view->list_top_from;
   const int to = view->week_selection - view->list_top;
-  const int16_t distance = (to - from) * prv_list_pitch(view);
-  const int32_t progress = distance ? ((int32_t)view->selection_travel * 1000 / distance) : 1000;
-  return menu_round_morph(&rows[from], &rows[to], progress);
+  const int32_t moved =
+      view->selection_travel - (view->list_scroll - view->list_top_from * HEALTH_WEEK_ROW_PITCH);
+  if (to != from) {
+    return menu_round_morph(&rows[from], &rows[to], moved * 1000 / ((to - from) * pitch));
+  }
+  // On the row it stays on as the days scroll: ahead of them towards the next row, and back
+  const int next = PBL_CLAMP(from + ((moved < 0) ? -1 : 1), 0, HEALTH_ORBIT_LIST_MAX_ROWS);
+  return menu_round_morph(&rows[from], &rows[next], PBL_ABS(moved) * 1000 / pitch);
 }
 
 static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
@@ -1104,6 +1110,10 @@ static const MoookConfig s_glide = {
   .num_frames_mid = 1,
   .no_bounce_back = true,
 };
+
+//! As the days scroll, the rows follow the selection's outline a beat behind, so it leads the
+//! way they go
+#define ROWS_FOLLOW_DELAY FRAMES(2)
 
 static int64_t prv_sweep_back_curve(int32_t normalized, int64_t from, int64_t to) {
   return interpolate_moook_custom(normalized, from, to, &s_sweep_back);
@@ -1648,9 +1658,9 @@ static void prv_move_selection(HealthOrbitView *view, bool down) {
   view->selection_from = view->week_selection;
   view->week_selection = next;
   view->selection_travel = 0;
+  const int16_t travel = (next - view->selection_from) * prv_list_pitch(view);
   if (view->list == HealthOrbitListWorkoutKinds) {
-    prv_add_int16(&transition, &view->selection_travel,
-                  (next - view->selection_from) * prv_list_pitch(view), 0,
+    prv_add_int16(&transition, &view->selection_travel, travel, 0,
                   interpolate_moook_custom_duration(&s_glide), prv_glide_curve);
     prv_play(view, &transition);
     return;
@@ -1659,16 +1669,12 @@ static void prv_move_selection(HealthOrbitView *view, bool down) {
   if (week) {
     view->list_top = health_orbit_week_top_day(next, num_rows);
   }
-  const int16_t pitch = prv_list_pitch(view);
-  const int16_t travel =
-      ((next - view->list_top) - (view->selection_from - view->list_top_from)) * pitch;
-  if (travel) {
-    prv_add_int16(&transition, &view->selection_travel, travel, 0, SLIDE_MS,
-                  timeline_animation_interpolate_moook_soft);
-  }
+  // The outline goes the way the button does, the days scrolling after it if they do
+  prv_add_int16(&transition, &view->selection_travel, travel, 0, SLIDE_MS,
+                timeline_animation_interpolate_moook_soft);
   if (view->list_top != view->list_top_from) {
-    prv_add_int16(&transition, &view->list_scroll, view->list_top * pitch, 0, SLIDE_MS,
-                  timeline_animation_interpolate_moook_soft);
+    prv_add_int16(&transition, &view->list_scroll, view->list_top * HEALTH_WEEK_ROW_PITCH,
+                  ROWS_FOLLOW_DELAY, SLIDE_MS, timeline_animation_interpolate_moook_soft);
   }
   prv_play(view, &transition);
 }
