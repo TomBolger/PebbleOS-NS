@@ -882,6 +882,46 @@ void test_health_orbit_view__sleep_week_opens_the_day_the_night_ended(void) {
   cl_assert_equal_i(s_view->color_section, HealthOrbitSectionSleep);
 }
 
+//! Checks the sidebar is all in \a section's color as the orbit turns, and lets it finish
+static void prv_check_sidebar_keeps_its_color(HealthOrbitSection section) {
+  const GColor color = health_orbit_section_color(section);
+  const GSize display = s_view->layer.bounds.size;
+  const int16_t from = s_view->orbit_from;
+  for (int i = 0; i <= 4; i++) {
+    *s_view->orbit_motion = from + (s_view->orbit_target - from) * i / 4;
+    const SidebarSweep sweep = prv_get_sidebar_sweep(s_view, display);
+    cl_assert(gcolor_equal(sweep.from, color));
+    cl_assert(gcolor_equal(sweep.to, color));
+  }
+  cl_assert_equal_i(s_view->color_section, section);
+  prv_rest(s_view);
+}
+
+void test_health_orbit_view__days_of_a_week_keep_its_color(void) {
+  // A day opened from the Steps or Sleep week keeps the section's color coming in, moving between
+  // days and going back to the week
+  const HealthOrbitSection sections[] = {HealthOrbitSectionSteps, HealthOrbitSectionSleep};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(sections); i++) {
+    s_data = prv_sample_data();
+    prv_render(&s_data, sections[i]);
+    prv_press(prv_select_click_handler, 1);
+    s_view->week_selection = 2;
+    prv_select_click_handler(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_down(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_up(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_up(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_back_click_handler(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    cl_assert(s_view->week);
+    health_orbit_view_destroy(s_view);
+    s_view = nullptr;
+  }
+}
+
 void test_health_orbit_view__day_reads_all_the_history_kept(void) {
   // The oldest day the watch keeps has all its overview, and none before it is read
   s_data = prv_sample_data();
