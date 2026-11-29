@@ -13,7 +13,10 @@
 //!   single box with corners as round as half its shorter side, as the menu slides out to the
 //!   left (pill_action_menu_open);
 //! - a card's round banner: it swings around the screen centre from the top to the left edge as
-//!   the card slides out to the left (pill_action_menu_open_from_banner).
+//!   the card slides out to the left (pill_action_menu_open_from_banner);
+//! - nowhere in particular, in a window of its own: a small circle grows in from just above the
+//!   screen and swings to the left edge as the window under slides out to the left
+//!   (pill_action_menu_push).
 //! Closing plays the opening backwards. The rows are the items of a hosted ActionMenu (see
 //! action_menu_open_hosted), so actions run through the usual ActionMenu callbacks; submenus
 //! replace the rows in place. Levels that are not ActionMenuLevelDisplayModeWide are a grid,
@@ -96,3 +99,11 @@ typedef struct PillActionMenuBannerConfig {
 //! @return the hosted action menu, or NULL if it could not open
 ActionMenu *pill_action_menu_open_from_banner(const PillActionMenuBannerConfig *config,
                                               ActionMenuConfig *menu_config);
+
+//! Opens the action menu of \a menu_config as action_menu_open does, in a window of its own
+//! pushed onto \a window_stack, over the window on top of it. The rows follow the system theme;
+//! the menu's colours are its highlight: the background for the circle and the selected row, the
+//! foreground for the selected row's text, each where it shows against what it is drawn on. The
+//! labels are Gothic 24 bold, 18 bold where they don't fit.
+//! @return the hosted action menu, or NULL if it could not open, e.g. with no window to open over
+ActionMenu *pill_action_menu_push(WindowStack *window_stack, ActionMenuConfig *menu_config);
