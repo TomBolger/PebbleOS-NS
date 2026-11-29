@@ -43,3 +43,8 @@ pebble_unit_test(test_notifications_shade_storage_stock
     pebble/src/apps/system/notifications_shade_storage.c
   OVERRIDES applib_malloc
 )
+
+pebble_unit_test(test_notifications_banner
+  SOURCES
+    pebble/src/apps/system/notifications_banner.c
+)
