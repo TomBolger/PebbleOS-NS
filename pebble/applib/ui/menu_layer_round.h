@@ -81,3 +81,28 @@ MenuRoundShape menu_round_morph(const MenuRoundShape *from, const MenuRoundShape
 //! the list then scrolls under it and stops with the last row \a edge_rows rows below the middle.
 int32_t menu_round_list_scroll(uint16_t selected, uint16_t count, int16_t row_h,
                                uint16_t edge_rows);
+
+//! A banner over a round list: the cap of a circle hanging into the top of the display
+typedef struct MenuRoundBanner {
+  //! The middle of the circle
+  GPoint center;
+  //! Where the banner's content is
+  GRect content;
+  //! The part of the content that shows: all of it at rest, cut down around its middle as the
+  //! banner narrows past it
+  GRect box;
+} MenuRoundBanner;
+
+//! Where the banner of a round list is, in a \a display's coordinates, as the list has taken it
+//! \a drop below where it rests. At rest it hangs into the display from above it, its edge
+//! \a cap_h below \a top, where the list's top rests: the top of the display, or lower for a list
+//! short enough to be centred whole. It is a circle of \a radius, with its \a content, where that
+//! is at rest. Taken up, it goes off the top with the list. Taken down, it turns round the middle
+//! of the display the way the ends of the rows move along the bezel, counterclockwise down the
+//! left side, sinking out of the display as it does: a quarter turn and out of view once the list
+//! has taken its top to the bottom of the display. Its content turns with it, and is cut down to
+//! nothing, in proportion to how much less of a box like it fits inside the banner and the
+//! display than at rest.
+//! @return false if no part of the banner is on the display
+bool menu_round_banner(GSize display, int16_t radius, int16_t top, int16_t cap_h, GRect content,
+                       int16_t drop, MenuRoundBanner *banner);

@@ -64,6 +64,22 @@ void menu_layer_set_round_subtitle_height(MenuLayer *menu_layer, uint8_t height)
 
 //! Height of the subtitle line of a system menu cell, see menu_layer_set_round_subtitle_height()
 int16_t menu_cell_round_subtitle_height(void);
+
+//! Makes the header of section 0 of \a menu_layer, a round list resting with it at the top of its
+//! frame, a banner hanging into the top of the frame, see menu_round_banner(). The menu draws it
+//! over the rows and the whole frame, not just its cell, so that it can turn round the bezel as
+//! the list takes it down, as a wrap around does. Its draw_header callback draws it with
+//! menu_layer_draw_round_banner().
+void menu_layer_set_round_banner(MenuLayer *menu_layer, bool banner);
+
+//! Draws the circle of the banner in \a cell_layer, the header of section 0 of a menu with
+//! menu_layer_set_round_banner(), in \a color: a cap \a cap_h deep of a circle of
+//! BANNER_CIRCLE_RADIUS at rest, where the list has taken it, see menu_round_banner(). \a content
+//! is where its content is at rest, in the header's coordinates, and is moved to where it is now,
+//! with the clip narrowed to the part of it that shows.
+//! @return false if the banner is out of view, with nothing drawn
+bool menu_layer_draw_round_banner(GContext *ctx, const Layer *cell_layer, int16_t cap_h,
+                                  GColor color, GRect *content);
 #endif
 
 #ifdef CONFIG_TOUCH

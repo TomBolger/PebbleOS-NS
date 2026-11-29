@@ -9,6 +9,7 @@
 #include <pbl/kernel/assert.h>
 #include <pbl/kernel/compiler.h>
 #include <pbl/logging/logging.h>
+#include <pbl/services/timeline/notification_layout.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/testing.h>
@@ -746,6 +747,13 @@ void menu_layer_set_round_subtitle_height(MenuLayer *menu_layer, uint8_t height)
     menu_layer_reload_data(menu_layer);
   }
 }
+
+void menu_layer_set_round_banner(MenuLayer *menu_layer, bool banner) {
+  if (menu_layer->round_banner != banner) {
+    menu_layer->round_banner = banner;
+    layer_mark_dirty(menu_layer_get_layer(menu_layer));
+  }
+}
 #endif
 
 static void prv_prepare_row(GContext *ctx, MenuLayer *menu_layer, Layer *cell_layer,
@@ -942,6 +950,12 @@ static bool prv_render_iterator_cell_in_frame(const MenuRenderIterator *it, int1
 
 static void prv_menu_layer_render_section_from_iterator(MenuIterator *iterator) {
   MenuRenderIterator *it = (MenuRenderIterator *)iterator;
+#if PBL_ROUND
+  if (it->it.menu_layer->round_banner && (it->it.cursor.index.section == 0)) {
+    // Drawn over the rows once they are, see prv_draw_round_banner()
+    return;
+  }
+#endif
   const int16_t shift = prv_render_shift(it->it.menu_layer);
   int16_t top_diff;
   if (prv_render_iterator_cell_in_frame(it, shift, &top_diff)) {
@@ -1179,6 +1193,36 @@ static void prv_render_lap(MenuRenderIterator *it, MenuCellSpan start, int16_t y
   }
 }
 
+#if PBL_ROUND
+//! Draws the banner of a menu with menu_layer_set_round_banner(), section 0's header, of the lap
+//! of the list drawn \a y_shift from where it is laid out, see prv_render_shift(). Over the rows
+//! and the whole frame rather than its cell, which the circle hangs out of.
+static void prv_draw_round_banner(MenuRenderIterator *it, int16_t y_shift) {
+  MenuLayer *menu_layer = it->it.menu_layer;
+  const int16_t h = prv_menu_layer_get_header_height(menu_layer, 0);
+  if (h <= 0) {
+    return;
+  }
+  GContext *ctx = it->ctx;
+  Layer *cell_layer = &it->cell_layer;
+  cell_layer->bounds.size.h = h;
+  cell_layer->frame.size.h = h;
+  cell_layer->frame.origin.y = y_shift;
+  cell_layer->is_highlighted = false;
+
+  const GDrawState prev_state = graphics_context_get_drawing_state(ctx);
+  // The header bumps with the rows' content as the selection moves
+  ctx->draw_state.drawing_box.origin.y +=
+      y_shift + menu_layer->animation.cell_content_origin_offset_y;
+  ctx->draw_state.drawing_box.size.h = h;
+  ctx->draw_state.fill_color = menu_layer->normal_colors[MenuLayerColorBackground];
+  ctx->draw_state.text_color = menu_layer->normal_colors[MenuLayerColorForeground];
+  ctx->draw_state.tint_color = menu_layer->normal_colors[MenuLayerColorForeground];
+  menu_layer->callbacks.draw_header(ctx, cell_layer, 0, menu_layer->callback_context);
+  graphics_context_set_drawing_state(ctx, prev_state);
+}
+#endif
+
 void menu_layer_update_proc(Layer *scroll_content_layer, GContext *ctx) {
   MenuLayer *menu_layer = (MenuLayer *)(((uint8_t *)scroll_content_layer) -
                                         offsetof(MenuLayer, scroll_layer.content_sublayer));
@@ -1277,10 +1321,21 @@ void menu_layer_update_proc(Layer *scroll_content_layer, GContext *ctx) {
       }
     }
     wrap->lap_shift = 0;
+    if (menu_layer->round_banner) {
+      // Each lap's banner, wherever its lap takes it
+      for (unsigned i = 0; i < num_laps; i++) {
+        prv_draw_round_banner(render_iter, shifts[i]);
+      }
+    }
   } else
 #endif
   {
     prv_render_lap(render_iter, menu_layer->cache.cursor, 0);
+#if PBL_ROUND
+    if (menu_layer->round_banner) {
+      prv_draw_round_banner(render_iter, 0);
+    }
+#endif
   }
   layer_remove_from_parent(&render_iter->cell_layer);
 
@@ -1661,6 +1716,52 @@ static int16_t prv_center_focus_rest_offset_y(MenuLayer *menu_layer, const MenuC
   return (int16_t)((frame_h / 2) - span->y - (span->h / 2));
 #endif
 }
+
+#if PBL_ROUND
+//! Where in the frame the header of section 0 rests, as the list rests with its first row
+//! selected: the top of the frame, or lower if the list is short enough to be centred whole
+static int16_t prv_round_banner_rest_y(MenuLayer *menu_layer) {
+  if (!menu_layer->center_focused) {
+    return 0;
+  }
+  MenuIndex header = MenuIndex(0, 0);
+  const MenuCellSpan first = {
+    .y = prv_menu_layer_get_header_height(menu_layer, 0) +
+         prv_menu_layer_get_separator_height(menu_layer, &header),
+    .h = prv_round_focused_height(menu_layer, header),
+  };
+  return PBL_MAX(prv_center_focus_rest_offset_y(menu_layer, &first), 0);
+}
+
+bool menu_layer_draw_round_banner(GContext *ctx, const Layer *cell_layer, int16_t cap_h,
+                                  GColor color, GRect *content) {
+  const Layer *content_layer = cell_layer->parent;
+  MenuLayer *menu_layer =
+      (MenuLayer *)((uint8_t *)content_layer - offsetof(MenuLayer, scroll_layer.content_sublayer));
+  // Where the header is in the frame, and where it rests
+  const int16_t y = cell_layer->frame.origin.y + content_layer->bounds.origin.y;
+  const int16_t rest_y = prv_round_banner_rest_y(menu_layer);
+  GRect rest_content = *content;
+  rest_content.origin.y += rest_y;
+  MenuRoundBanner banner;
+  if (!menu_round_banner(menu_layer->scroll_layer.layer.frame.size, BANNER_CIRCLE_RADIUS, rest_y,
+                         cap_h, rest_content, y - rest_y, &banner)) {
+    return false;
+  }
+  // From the frame's coordinates to the header's
+  banner.center.y -= y;
+  banner.content.origin.y -= y;
+  banner.box.origin.y -= y;
+
+  graphics_context_set_fill_color(ctx, color);
+  graphics_fill_circle(ctx, banner.center, BANNER_CIRCLE_RADIUS);
+  GRect clip = banner.box;
+  gpoint_add_eq(&clip.origin, ctx->draw_state.drawing_box.origin);
+  grect_clip((GRect *)&ctx->draw_state.clip_box, &clip);
+  *content = banner.content;
+  return true;
+}
+#endif
 
 //! Whether the list already rests where it does with \a span selected, so that moving the
 //! selection to it moves only the highlight. Never on rectangular displays, where every step moves
