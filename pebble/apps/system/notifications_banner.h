@@ -16,6 +16,3 @@
 //! where the second row does: one row above the row that rests in the middle of the screen.
 int16_t notifications_banner_height(int16_t display_height, int16_t cell_height,
                                     int16_t leading_height);
-
-//! Distance from the top of the list to the middle of the circle that makes a cap this high.
-int16_t notifications_banner_center_y(int16_t cap_height, int16_t radius);
