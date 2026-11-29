@@ -1394,3 +1394,21 @@ PBL_TEST(window_stack, double_animated_push) {
   pbl_test_assert(!animation_is_scheduled(first));
   pbl_test_assert(animation_is_scheduled(second));
 }
+
+// A transition that has finished leaves its animation's handle in the context, and the animation
+// service has destroyed it: the next transition must not run it to its end again.
+PBL_TEST(window_stack, push_after_finished_transition) {
+  Window *window1 = window_create();
+  Window *window2 = window_create();
+
+  WindowStack *stack = app_state_get_window_stack();
+
+  window_stack_push(stack, window1, true);
+  Animation *first = fake_animation_get_first_animation();
+  fake_animation_complete(first);
+  pbl_test_assert(!animation_is_scheduled(first));
+
+  window_stack_push(stack, window2, true);
+  pbl_test_assert_eq(fake_animation_finished_animation_calls(), 0);
+  pbl_test_assert(animation_is_scheduled(fake_animation_get_next_animation(first)));
+}

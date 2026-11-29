@@ -20,6 +20,10 @@ Animation *fake_animation_get_next_animation(Animation *animation);
 //! Cleans up all fake animation state. Use between tests to ensure a clean slate.
 void fake_animation_cleanup(void);
 
+//! @return How many times an animation was run to its end again after it had finished, which a
+//! real animation service refuses, as it destroys finished animations
+int fake_animation_finished_animation_calls(void);
+
 //! Runs an animation to completion by scheduling it, setting its elapsed to its duration, and then
 //! unscheduling it.
 //! @param animation The animation to run to completion.
