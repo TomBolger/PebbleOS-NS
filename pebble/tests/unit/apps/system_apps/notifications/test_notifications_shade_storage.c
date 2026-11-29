@@ -14,9 +14,11 @@
 
 static NotificationShade s_shade;
 
-// Preferences: Sections on, Group by App, Silent closed
-bool alerts_preferences_get_notification_sections(void) {
-  return true;
+// Preferences: Grouping on unless a test turns it off, Group by App, Silent closed
+static bool s_grouping;
+
+bool alerts_preferences_get_notification_grouping(void) {
+  return s_grouping;
 }
 
 bool alerts_preferences_get_notification_group_by_app(void) {
@@ -83,6 +85,7 @@ static uint8_t prv_row_item_id(uint16_t index) {
 
 PBL_TEST_SETUP(notifications_shade_storage) {
   fake_pbl_malloc_clear_tracking();
+  s_grouping = true;
   notification_shade_init_with_prefs(&s_shade);
 }
 
@@ -150,4 +153,24 @@ PBL_TEST(notifications_shade_storage, sections_only_when_mirroring) {
   pbl_test_assert_eq(prv_row_item_id(0), 2);
   pbl_test_assert_eq(prv_row_item_id(1), 1);
 #endif
+}
+
+//! With Grouping off the list is flat, newest first, one row each: no sections, no stacks.
+PBL_TEST(notifications_shade_storage, grouping_off_lists_flat) {
+  notification_shade_deinit(&s_shade);
+  s_grouping = false;
+  notification_shade_init_with_prefs(&s_shade);
+
+  prv_add(1, 100, "WhatsApp", 1 /* conversation */);
+  prv_add(2, 200, "Gmail", -1);
+  prv_add(3, 300, "WhatsApp", 1);
+  prv_add(4, 400, "Shop", 2 | (2 << 2) /* promotions */);
+  notification_shade_rebuild(&s_shade);
+
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 4);
+  const uint8_t newest_first[] = {4, 3, 2, 1};
+  for (uint16_t row = 0; row < 4; row++) {
+    prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
+    pbl_test_assert_eq(prv_row_item_id(row), newest_first[row]);
+  }
 }

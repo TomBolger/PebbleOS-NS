@@ -91,9 +91,12 @@ static bool prv_notif_item_iterator_callback(void *context, const CommonTimeline
 }
 
 void notification_shade_init_with_prefs(NotificationShade *shade) {
-  const bool group_by_app = alerts_preferences_get_notification_group_by_app();
+  // Without grouping, notifications are listed one by one, newest first, as stock does
+  const bool grouping = alerts_preferences_get_notification_grouping();
+  const bool group_by_app = grouping && alerts_preferences_get_notification_group_by_app();
   const NotificationGroupingRange range = alerts_preferences_get_notification_grouping_range();
-  const bool group_by_sender = !group_by_app && (range != NotificationGroupingRange_Never);
+  const bool group_by_sender =
+      grouping && !group_by_app && (range != NotificationGroupingRange_Never);
   time_t window = 0;
   if (range == NotificationGroupingRange_OneDay) {
     window = PBL_SEC_PER_DAY;
@@ -103,7 +106,7 @@ void notification_shade_init_with_prefs(NotificationShade *shade) {
   const time_t now = pbl_realtime();
 
 #ifdef CONFIG_NOTIFICATION_MIRROR
-  const bool sections = alerts_preferences_get_notification_sections();
+  const bool sections = grouping;
 #else
   // Only a phone mirroring its shade files notifications in sections
   const bool sections = false;
