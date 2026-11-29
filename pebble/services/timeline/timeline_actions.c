@@ -1170,9 +1170,25 @@ static ActionMenuLevel *prv_create_postpone_level(TimelineItemAction *action,
   return postpone_level;
 }
 
+//! What the phone names the action that mutes the channel of the notification it is on, the
+//! channel's name following it
+#define MUTE_CHANNEL_TITLE "Mute Channel "
+
+//! The label of \a action in an action menu, its strings owned by \a i18n_owner
+PBL_T_STATIC const char *prv_action_label(const TimelineItemAction *action,
+                                          const void *i18n_owner) {
+  const char *title = attribute_get_string(&action->attr_list, AttributeIdTitle, "[Action]");
+  // The channel's name, the app's as often as not, doesn't fit, and it is the notification's own
+  if ((action->type == TimelineItemActionTypeGeneric) &&
+      (strncmp(title, MUTE_CHANNEL_TITLE, strlen(MUTE_CHANNEL_TITLE)) == 0)) {
+    return pbl_i18n_get("Mute Channel", i18n_owner);
+  }
+  return title;
+}
+
 void timeline_actions_add_action_to_root_level(TimelineItemAction *action,
                                                ActionMenuLevel *root_level) {
-  const char *label = attribute_get_string(&action->attr_list, AttributeIdTitle, "[Action]");
+  const char *label = prv_action_label(action, root_level);
   if (action->type == TimelineItemActionTypeResponse) {
     ActionMenuLevel *responses_level =
         prv_create_responses_level(action, root_level, false /* reply_prefix */);

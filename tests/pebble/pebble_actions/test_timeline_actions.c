@@ -380,3 +380,36 @@ void test_timeline_actions__calendar_remove(void) {
   TimelineItem with_remove = prv_item(TimelineItemTypePin, LayoutIdCalendar, actions, 2);
   cl_assert(!timeline_actions_perform_sole_action(&with_remove));
 }
+
+// Labels
+///////////////////////////
+
+extern const char *prv_action_label(const TimelineItemAction *action, const void *i18n_owner);
+
+//! The label of an action of \a type titled \a title
+static const char *prv_label(TimelineItemActionType type, char *title) {
+  Attribute attribute = {.id = AttributeIdTitle, .cstring = title};
+  const TimelineItemAction action = {
+    .type = type,
+    .attr_list = {.num_attributes = 1, .attributes = &attribute},
+  };
+  return prv_action_label(&action, &action);
+}
+
+// The phone's Mute Channel action shows without the channel's name, which doesn't fit
+void test_timeline_actions__mute_channel_label_has_no_name(void) {
+  cl_assert_equal_s(prv_label(TimelineItemActionTypeGeneric, "Mute Channel Messages"),
+                    "Mute Channel");
+  cl_assert_equal_s(prv_label(TimelineItemActionTypeGeneric, "Mute Channel WhatsApp Group Chats"),
+                    "Mute Channel");
+}
+
+// Other actions keep the phone's title
+void test_timeline_actions__other_labels_kept(void) {
+  cl_assert_equal_s(prv_label(TimelineItemActionTypeGeneric, "Mute WhatsApp"), "Mute WhatsApp");
+  cl_assert_equal_s(prv_label(TimelineItemActionTypeGeneric, "Open on phone"), "Open on phone");
+  cl_assert_equal_s(prv_label(TimelineItemActionTypeResponse, "Mute Channel Messages"),
+                    "Mute Channel Messages");
+  const TimelineItemAction untitled = {.type = TimelineItemActionTypeGeneric};
+  cl_assert_equal_s(prv_action_label(&untitled, &untitled), "[Action]");
+}
