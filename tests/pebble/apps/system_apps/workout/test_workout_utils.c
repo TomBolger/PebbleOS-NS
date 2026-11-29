@@ -43,9 +43,6 @@ void health_tracking_ui_show_message(uint32_t res_id, const char *text, bool sho
   cl_assert(strstr(text, "Wear your watch snug"));
 }
 
-// Fakes
-///////////////////////////////////////////////////////////
-
 static ActivitySession s_sessions[ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT];
 static uint32_t s_num_sessions = 0;
 
