@@ -58,6 +58,10 @@ static int32_t prv_active_seconds_on(int day) {
   return s_active_minutes_history[day % PBL_DAY_PER_WEEK] * PBL_SEC_PER_MIN;
 }
 
+static int32_t prv_calories_on(int day) {
+  return 1650 + (day % PBL_DAY_PER_WEEK) * 40;
+}
+
 //! Whether the watch was worn to bed last night, otherwise only the night before has sleep
 static bool s_slept_last_night;
 
@@ -93,6 +97,12 @@ bool activity_get_metric(ActivityMetric metric, uint32_t history_len, int32_t *h
         break;
       case ActivityMetricActiveSeconds:
         history[i] = prv_active_seconds_on(i);
+        break;
+      case ActivityMetricActiveKCalories:
+        history[i] = prv_calories_on(i) - 1500;
+        break;
+      case ActivityMetricRestingKCalories:
+        history[i] = 1500;
         break;
       default:
         history[i] = 0;
@@ -558,8 +568,8 @@ PBL_TEST(health_orbit_view, render_steps_week_selected) {
 }
 
 PBL_TEST(health_orbit_view, render_day) {
-  // Select on Monday in the week of steps opens the days on Monday: its overview, laid out as the
-  // Today card, and the orbit of days with Monday's bubble at the notch
+  // Select on Monday in the week of steps opens the days on Monday: the Steps card with Monday's
+  // steps, and the orbit of days with Monday's bubble at the notch
   s_data = prv_sample_data();
   prv_render(&s_data, HealthOrbitSectionSteps);
   prv_show_week(s_view);
@@ -568,6 +578,76 @@ PBL_TEST(health_orbit_view, render_day) {
   prv_rest(s_view);
   window_render(&s_view->window, &s_ctx);
   pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+//! Opens the day \a row of the \a section's week, at rest
+static void prv_render_week_day(HealthOrbitSection section, int row) {
+  prv_render(&s_data, section);
+  prv_show_week(s_view);
+  s_view->week_selection = row;
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  window_render(&s_view->window, &s_ctx);
+}
+
+PBL_TEST(health_orbit_view, render_sleep_day) {
+  // Select on a night in the Sleep week opens the Sleep card with that night's sleep, in the
+  // Sleep colors
+  s_data = prv_sample_data();
+  prv_render_week_day(HealthOrbitSectionSleep, 2);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_steps_day_before_the_week) {
+  // A day whose walks the watch no longer has shows its steps with none shaded
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionSteps);
+  prv_show_week(s_view);
+  prv_select_click_handler(nullptr, s_view);
+  prv_rest(s_view);
+  for (int i = 0; i < HEALTH_DATA_WALK_DAYS; i++) {
+    prv_move_day(s_view, true /* down */);
+    prv_rest(s_view);
+  }
+  window_render(&s_view->window, &s_ctx);
+  pbl_test_assert_eq(s_view->card.day->walks.count, 0);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_sleep_day_no_data) {
+  // A night with no sleep shows the empty Sleep card
+  s_data = prv_sample_data();
+  s_data.sleep_data[3] = 0;
+  s_data.deep_sleep_data[3] = 0;
+  prv_render_week_day(HealthOrbitSectionSleep, 3);
+  pbl_test_assert_eq(s_view->card.day->sleep, 0);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, render_steps_day_no_data) {
+  s_data = prv_sample_data();
+  s_data.step_data[3] = 0;
+  prv_render_week_day(HealthOrbitSectionSteps, 3);
+  pbl_test_assert_eq(s_view->card.day->steps, 0);
+  pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+PBL_TEST(health_orbit_view, day_data_has_calories_and_sleep_times) {
+  s_data = prv_sample_data();
+  HealthDayData day;
+  health_data_day_get(&s_data, 0, &day);
+  pbl_test_assert_eq(day.calories, 312);
+  pbl_test_assert_eq(day.sleep_start, -HOURS(0, 12));
+  pbl_test_assert_eq(day.sleep_end, HOURS(6, 40));
+  // Days before keep what the history has, and a night with no sleep has no times
+  health_data_day_get(&s_data, 2, &day);
+  pbl_test_assert_eq(day.calories, prv_calories_on(2));
+  pbl_test_assert_eq(day.sleep_start, -3 * PBL_SEC_PER_HOUR);
+  pbl_test_assert_eq(day.sleep_end, 8 * PBL_SEC_PER_HOUR);
+  s_data.sleep_data[2] = 0;
+  health_data_day_get(&s_data, 2, &day);
+  pbl_test_assert_eq(day.sleep_start, 0);
+  pbl_test_assert_eq(day.sleep_end, 0);
 }
 
 PBL_TEST(health_orbit_view, render_days_today) {
@@ -738,22 +818,25 @@ PBL_TEST(health_orbit_view, day_opens_from_the_week_and_back) {
   prv_render(&s_data, HealthOrbitSectionSteps);
   prv_press(prv_select_click_handler, 1);
   s_view->week_selection = 4;
-  // Select opens the days on the day selected, with Today's colors
+  // Select opens the days on the day selected, as the section's card, in the section's colors
   prv_press(prv_select_click_handler, 1);
   pbl_test_assert(!s_view->week);
   pbl_test_assert(s_view->days);
   pbl_test_assert_eq(s_view->day, 4);
   pbl_test_assert_eq(s_view->swap, prv_swap(s_view));
-  pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionToday);
+  pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionSteps);
+  pbl_test_assert_eq(s_view->card.section, HealthOrbitSectionSteps);
   pbl_test_assert(s_view->card.day == &s_view->day_data[s_view->day_slot]);
   pbl_test_assert_eq(s_view->card.day->days_ago, 4);
   pbl_test_assert_eq(s_view->card.day->steps, s_data.step_data[4]);
   pbl_test_assert_eq(s_view->card.day->distance_meters, prv_distance_on(4));
   pbl_test_assert_eq(s_view->card.day->active_seconds, prv_active_seconds_on(4));
   pbl_test_assert_eq(s_view->card.day->typical_steps, 9120);
-  // The same days as from the Today card
+  pbl_test_assert_eq(s_view->card.day->calories, prv_calories_on(4));
+  // Up and Down go on between the days, on the Steps card
   prv_press(prv_down, 1);
   pbl_test_assert_eq(s_view->day, 5);
+  pbl_test_assert_eq(s_view->card.section, HealthOrbitSectionSteps);
   // Back goes back to the week with the day shown selected
   prv_press(prv_back_click_handler, 1);
   pbl_test_assert(s_view->week);
@@ -807,11 +890,54 @@ PBL_TEST(health_orbit_view, sleep_week_opens_the_day_the_night_ended) {
   pbl_test_assert_eq(morning.tm_wday, PBL_MONDAY);
   pbl_test_assert_eq(s_view->card.day->sleep, s_data.sleep_data[2]);
   pbl_test_assert_eq(s_view->card.day->deep_sleep, s_data.deep_sleep_data[2]);
-  // And back on the same row, in the Sleep week's colors
-  prv_press(prv_back_click_handler, 1);
+  pbl_test_assert_eq(s_view->card.section, HealthOrbitSectionSleep);
+  // And back on the same row, in the Sleep week's colors, which the sidebar keeps
+  prv_back_click_handler(nullptr, s_view);
+  pbl_test_assert_eq(s_view->sidebar_from, HealthOrbitSectionSleep);
+  prv_rest(s_view);
   pbl_test_assert(s_view->week);
   pbl_test_assert_eq(s_view->week_selection, 2);
   pbl_test_assert_eq(s_view->color_section, HealthOrbitSectionSleep);
+}
+
+//! Checks the sidebar is all in \a section's color as the orbit turns, and lets it finish
+static void prv_check_sidebar_keeps_its_color(HealthOrbitSection section) {
+  const GColor color = health_orbit_section_color(section);
+  const GSize display = s_view->layer.bounds.size;
+  const int16_t from = s_view->orbit_from;
+  for (int i = 0; i <= 4; i++) {
+    *s_view->orbit_motion = from + (s_view->orbit_target - from) * i / 4;
+    const SidebarSweep sweep = prv_get_sidebar_sweep(s_view, display);
+    pbl_test_assert(gcolor_equal(sweep.from, color));
+    pbl_test_assert(gcolor_equal(sweep.to, color));
+  }
+  pbl_test_assert_eq(s_view->color_section, section);
+  prv_rest(s_view);
+}
+
+PBL_TEST(health_orbit_view, days_of_a_week_keep_its_color) {
+  // A day opened from the Steps or Sleep week keeps the section's color coming in, moving between
+  // days and going back to the week
+  const HealthOrbitSection sections[] = {HealthOrbitSectionSteps, HealthOrbitSectionSleep};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(sections); i++) {
+    s_data = prv_sample_data();
+    prv_render(&s_data, sections[i]);
+    prv_press(prv_select_click_handler, 1);
+    s_view->week_selection = 2;
+    prv_select_click_handler(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_down(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_up(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_up(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    prv_back_click_handler(nullptr, s_view);
+    prv_check_sidebar_keeps_its_color(sections[i]);
+    pbl_test_assert(s_view->week);
+    health_orbit_view_destroy(s_view);
+    s_view = nullptr;
+  }
 }
 
 PBL_TEST(health_orbit_view, day_reads_all_the_history_kept) {
