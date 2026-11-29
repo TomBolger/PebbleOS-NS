@@ -51,8 +51,24 @@ bool clock_is_24h_style(void) {
 static const int32_t s_distance_history[] = {5600, 5100, 5750, 3540, 8200, 4430, 7020};
 static const int32_t s_active_minutes_history[] = {47, 38, 52, 21, 74, 33, 61};
 
+//! A day whose distance a phone's sync left in kilometres, or -1
+static int s_distance_in_km_day;
+
 static int32_t prv_distance_on(int day) {
-  return s_distance_history[day % PBL_DAY_PER_WEEK];
+  return (day == s_distance_in_km_day) ? 4 : s_distance_history[day % PBL_DAY_PER_WEEK];
+}
+
+//! 1.70 m tall, 70 kg
+uint16_t activity_prefs_get_height_mm(void) {
+  return 1700;
+}
+
+uint16_t activity_prefs_get_weight_dag(void) {
+  return 7000;
+}
+
+ActivityGender activity_prefs_get_gender(void) {
+  return ActivityGenderOther;
 }
 
 static int32_t prv_active_seconds_on(int day) {
@@ -310,6 +326,7 @@ void test_health_orbit_view__initialize(void) {
   s_num_sessions = 0;
   s_minute_steps_reads = 0;
   s_slept_last_night = true;
+  s_distance_in_km_day = -1;
 
   framebuffer_init(&s_fb, &(GSize){PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT});
   framebuffer_clear(&s_fb);
@@ -1921,4 +1938,27 @@ void test_health_orbit_view__workout_buttons_wait_for_the_countdown(void) {
     prv_rest(s_view);
   }
   cl_assert_equal_i(s_view->workout.button_radius, HEALTH_WORKOUT_BUTTON_RADIUS);
+}
+
+void test_health_orbit_view__old_day_has_its_distance_from_its_steps(void) {
+  // A day a phone's sync left with its distance in kilometres has the distance its steps took at
+  // the pace of its active time, as the activity service measures it; its calories and active
+  // time are as kept
+  s_data = prv_sample_data();
+  const int days_ago = 20;
+  s_data.step_data[days_ago] = 6000;
+  s_distance_in_km_day = days_ago;
+  HealthDayData day;
+  health_data_day_get(&s_data, days_ago, &day);
+  cl_assert_equal_i(day.active_seconds, 61 * PBL_SEC_PER_MIN);
+  cl_assert_equal_i(day.active_seconds, prv_active_seconds_on(days_ago));
+  cl_assert_equal_i(day.calories, prv_calories_on(days_ago));
+  // 6000 steps in 61 minutes, 98 a minute: a stride of (0.0031 x 98 + 0.1449) x 1.70 m
+  cl_assert_equal_i(day.distance_meters, 4588);
+  // A day with its distance in metres keeps it, as does a day without steps
+  health_data_day_get(&s_data, days_ago - 1, &day);
+  cl_assert_equal_i(day.distance_meters, prv_distance_on(days_ago - 1));
+  s_data.step_data[days_ago] = 0;
+  health_data_day_get(&s_data, days_ago, &day);
+  cl_assert_equal_i(day.distance_meters, 4);
 }
