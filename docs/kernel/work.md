@@ -113,6 +113,13 @@ Latency sensitive work on a low priority queue, such as reading a device after
 its interrupt, uses `pbl_work_submit_boosted()`. The queue's thread runs at the
 priority set with `pbl_workq_set_boost_prio()` from submission until the
 function returns or the item is canceled, together with any other boosted item.
+A boosted item still runs after the items queued before it.
+
+To tell what such an item waited behind, `pbl_workq_watch_start()`, called
+where it is submitted, even from an ISR, starts noting which function of the
+queue runs longest, the one running then included, and
+`pbl_workq_watch_get()` returns it with how long it ran. The touchscreen class
+uses it to log what held up a late read.
 
 ### Wall clock work
 
