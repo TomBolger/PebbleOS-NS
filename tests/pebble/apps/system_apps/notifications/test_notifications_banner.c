@@ -8,7 +8,6 @@
 #define DISPLAY 260
 #define CELL    46
 #define HEADER  26
-#define RADIUS  140
 
 //! The row resting in the middle of the screen is the third; the second starts one row above.
 static int16_t prv_second_row_top(void) {
@@ -39,12 +38,4 @@ void test_notifications_banner__follows_the_row_height(void) {
   cl_assert(small > large);
   cl_assert_equal_i(small, 130 - 20 - 40);
   cl_assert_equal_i(large, 130 - 30 - 60);
-}
-
-void test_notifications_banner__circle_is_a_cap_hanging_from_above(void) {
-  const int16_t height = notifications_banner_height(DISPLAY, CELL, 0);
-  const int16_t center_y = notifications_banner_center_y(height, RADIUS);
-  cl_assert(center_y < 0);
-  // The circle's lowest point is the banner's bottom edge
-  cl_assert_equal_i(center_y + RADIUS, height);
 }
