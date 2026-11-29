@@ -24,5 +24,9 @@ pbl_clar_test(test_timeline_actions
     pebble/services/timeline/actions_endpoint.c
     pebble/services/timeline/timeline.c
     pebble/services/timeline/timeline_actions.c
+  DEFINES CONFIG_PEBBLE_KEYBOARD
+  INCLUDES
+    third_party/pebble_keyboard/include
+    third_party/pebble_keyboard/pebble-keyboard/include
   OVERRIDES dummy_board
 )
