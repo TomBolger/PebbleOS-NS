@@ -494,7 +494,10 @@ static void prv_remove_notification(NotificationWindowData *data, Uuid *notif_id
       return;
     }
 #endif
-    prv_pop_notification_window(data);
+    if (!data->poof_animation) {
+      // Else popped once the poof has played
+      prv_pop_notification_window(data);
+    }
     return;
   }
 
@@ -1049,13 +1052,17 @@ static void prv_poof_update(Animation *animation, const AnimationProgress progre
   layer_mark_dirty(&data->poof_layer);
 }
 
-static void prv_poof_stopped(Animation *animation, bool finished, void *context) {
+PBL_T_STATIC void prv_poof_stopped(Animation *animation, bool finished, void *context) {
   NotificationWindowData *data = context;
   if (animation != data->poof_animation) {
     return;
   }
   data->poof_animation = nullptr;
   prv_poof_cleanup(data);
+  // The last notification was dismissed: the window goes once the poof has played
+  if (s_in_use && (notifications_presented_list_current_idx() < 0)) {
+    prv_pop_notification_window(data);
+  }
 }
 
 //! Plays the dismissed animation over the whole window instead of a result dialog. The card
@@ -1095,7 +1102,12 @@ static bool prv_play_dismissed(ActionMenu *action_menu, void *context) {
                            .stopped = prv_poof_stopped,
                          },
                          data);
-  animation_schedule(animation);
+  if (!animation_schedule(animation)) {
+    data->poof_animation = nullptr;
+    animation_destroy(animation);
+    prv_poof_cleanup(data);
+    return false;
+  }
   return true;
 }
 
@@ -1109,6 +1121,10 @@ static void prv_round_actions_did_close(NotificationWindowData *data) {
     return;
   }
   if (notifications_presented_list_current_idx() < 0) {
+    if (data->poof_animation) {
+      // Popped once the poof has played
+      return;
+    }
     // Everything went while it waited: pop once the menu has finished closing
     data->pop_timer_is_final = true;
     data->pop_timer_id =

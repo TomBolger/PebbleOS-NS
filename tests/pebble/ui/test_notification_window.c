@@ -813,6 +813,7 @@ Window *app_window_stack_get_top_window(void) {
 }
 
 void prv_action_menu_did_close(ActionMenu *action_menu, const ActionMenuItem *item, void *context);
+void prv_poof_stopped(Animation *animation, bool finished, void *context);
 
 static void prv_open_history_with_round_menu(Uuid *id) {
   notification_window_init(false /* is_modal */);
@@ -862,6 +863,26 @@ void test_notification_window__round_menu_keeps_card(void) {
   cl_assert(uuid_equal(notifications_presented_list_first(), &newer));
 
   s_notification_window_data.action_menu = nullptr;
+  notifications_presented_list_deinit(nullptr, nullptr);
+#endif
+}
+
+// Dismissing the last notification lets its poof play before the window goes.
+void test_notification_window__poof_plays_before_pop(void) {
+#if PBL_ROUND
+  Uuid id = {1};
+  prv_open_history_with_round_menu(&id);
+  s_notification_window_data.action_menu = nullptr;
+  Animation *poof = (Animation *)&s_round_menu;
+  s_notification_window_data.poof_animation = poof;
+
+  app_notification_window_remove_notification_by_id(&id);
+  cl_assert_equal_i(s_window_removals, 0);
+
+  prv_poof_stopped(poof, true /* finished */, &s_notification_window_data);
+  cl_assert_equal_i(s_window_removals, 1);
+  cl_assert(!s_notification_window_data.poof_animation);
+
   notifications_presented_list_deinit(nullptr, nullptr);
 #endif
 }
