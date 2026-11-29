@@ -1138,6 +1138,8 @@ static bool prv_open_round_actions(NotificationWindowData *data, ActionMenuConfi
   if (!data->action_menu) {
     return false;
   }
+  // Covered as by a menu window, the card doesn't time out under it
+  prv_cleanup_timer(&data->pop_timer_id);
   swap_layer_stop_hold(&data->swap_layer);
 #ifdef CONFIG_TOUCH
   swap_layer_touch_release(&data->swap_layer);
