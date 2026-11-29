@@ -148,3 +148,11 @@ pbl_clar_test(test_health_db
     pebble/services/blob_db/health_db.c
   OVERRIDES dummy_board
 )
+
+pbl_clar_test(test_settings_blob_db
+  MODULES settings
+  SOURCES
+    pebble/services/blob_db/settings_blob_db.c
+    pebble/services/notifications/alerts_preferences.c
+  OVERRIDES dummy_board
+)
