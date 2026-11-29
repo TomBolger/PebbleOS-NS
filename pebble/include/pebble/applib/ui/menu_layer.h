@@ -535,6 +535,12 @@ typedef struct MenuLayer {
   bool round_pill_hidden : 1;
 
   //! @internal
+  //! Round only: section 0's header is a banner hanging into the top of the frame, drawn over the
+  //! whole frame, see menu_layer_set_round_banner(). Packs into \ref normal_colors_follow_theme's
+  //! byte.
+  bool round_banner : 1;
+
+  //! @internal
   //! Opens the row a tap selected, see \ref touch_press_pending. Carved from \ref padding.
   AppTimer *touch_press_timer;
 
