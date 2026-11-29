@@ -9,7 +9,3 @@ int16_t notifications_banner_height(int16_t display_height, int16_t cell_height,
   const int16_t height = second_row_top - leading_height;
   return (height > NOTIFICATIONS_BANNER_MIN_HEIGHT) ? height : NOTIFICATIONS_BANNER_MIN_HEIGHT;
 }
-
-int16_t notifications_banner_center_y(int16_t cap_height, int16_t radius) {
-  return cap_height - radius;
-}
