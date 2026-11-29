@@ -10,6 +10,11 @@
 // The view's sections are chosen by its buttons, so the test drives it from the inside
 #include <apps/system/health/orbit_view.c>
 
+//! Up or Down pressed once
+static void prv_up_down(HealthOrbitView *view, bool down) {
+  prv_step(view, down, false /* repeating */);
+}
+
 //! Wednesday 25 November 2026, 15:45
 #define NOW_UTC 1795621500
 
@@ -304,6 +309,19 @@ bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans 
   return true;
 }
 
+//! How long the last transition played takes, all its animations done
+static uint32_t s_last_transition_ms;
+
+Animation *animation_spawn_create_from_array(Animation **animation_array, uint32_t array_len) {
+  s_last_transition_ms = 0;
+  for (uint32_t i = 0; i < array_len; i++) {
+    const AnimationPrivate *animation = (AnimationPrivate *)animation_array[i];
+    s_last_transition_ms =
+        PBL_MAX(s_last_transition_ms, animation->delay_ms + animation->duration_ms);
+  }
+  return animation_create();
+}
+
 // Setup and Teardown
 ////////////////////////////////////
 
@@ -326,6 +344,7 @@ PBL_TEST_SETUP(health_orbit_view) {
   s_minute_steps_reads = 0;
   s_slept_last_night = true;
   s_distance_in_km_day = -1;
+  s_last_transition_ms = 0;
 
   framebuffer_init(&s_fb, &(GSize){PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT});
   framebuffer_clear(&s_fb);
@@ -2059,4 +2078,75 @@ PBL_TEST(health_orbit_view, render_steps_week_scrolling) {
   pbl_test_assert(gcolor_equal(
       prv_pixel(x, HEALTH_WEEK_ROW_TOP + HEALTH_ORBIT_WEEK_NUM_ROWS * HEALTH_WEEK_ROW_PITCH), bg));
   pbl_test_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
+}
+
+//! Checks the step Up or Down took, held, is done before the next: its animations all end within
+//! the repeat
+static void prv_check_step_done_by_the_next(void) {
+  pbl_test_assert(s_view->animation != nullptr);
+  pbl_test_assert(s_last_transition_ms > 0);
+  pbl_test_assert(s_last_transition_ms <= STEP_REPEAT_MS);
+  prv_rest(s_view);
+}
+
+PBL_TEST(health_orbit_view, held_up_and_down_step_at_150_a_minute) {
+  // A step every 400 ms, each one's animation over by the next
+  pbl_test_assert_eq(STEP_REPEAT_MS, PBL_MSEC_PER_SEC * PBL_SEC_PER_MIN / 150);
+  s_data = prv_sample_data();
+  prv_render(&s_data, HealthOrbitSectionToday);
+  // Through the sections, wrapping round as pressed
+  for (int i = 0; i < HealthOrbitSectionCount + 1; i++) {
+    prv_step(s_view, true /* down */, true /* repeating */);
+    prv_check_step_done_by_the_next();
+  }
+  pbl_test_assert_eq(s_view->section, HealthOrbitSectionSteps);
+  // Through a week, the selection moving and the days scrolling
+  prv_press(prv_select_click_handler, 1);
+  for (int i = 0; i < HEALTH_ORBIT_WEEK_NUM_ROWS; i++) {
+    prv_step(s_view, true /* down */, true /* repeating */);
+    prv_check_step_done_by_the_next();
+  }
+  pbl_test_assert(s_view->list_top > 0);
+  // Through the days of the week, stopping at the oldest as pressed
+  prv_press(prv_select_click_handler, 1);
+  for (int i = 0; i < 3; i++) {
+    prv_step(s_view, true /* down */, true /* repeating */);
+    prv_check_step_done_by_the_next();
+  }
+  pbl_test_assert_eq(s_view->day, HEALTH_ORBIT_WEEK_NUM_ROWS + 3);
+  for (int i = s_view->day; i < HEALTH_DATA_NUM_DAYS - 1; i++) {
+    prv_step(s_view, true /* down */, true /* repeating */);
+    prv_rest(s_view);
+  }
+  prv_step(s_view, true /* down */, true /* repeating */);
+  pbl_test_assert(s_view->animation == nullptr);
+  health_orbit_view_destroy(s_view);
+  s_view = nullptr;
+  // Through the kinds of workout
+  prv_render_workout();
+  prv_press(prv_select_click_handler, 1);
+  prv_step(s_view, true /* down */, true /* repeating */);
+  prv_check_step_done_by_the_next();
+  pbl_test_assert_eq(s_view->week_selection, 1);
+  health_orbit_view_destroy(s_view);
+  s_view = nullptr;
+  // On the workout going on, Down asks once whether to end it, however long it is held
+  prv_set_run();
+  prv_render_workout();
+  prv_press(prv_select_click_handler, 1);
+  pbl_test_assert_eq(s_view->list, HealthOrbitListWorkout);
+  prv_step(s_view, true /* down */, false /* repeating */);
+  prv_rest(s_view);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusEnd);
+  prv_step(s_view, true /* down */, true /* repeating */);
+  pbl_test_assert_eq(s_view->workout.status, HealthOrbitWorkoutStatusEnd);
+  health_orbit_view_destroy(s_view);
+  s_view = nullptr;
+  // Opened with Down, held Up stops at Today rather than leaving the app as a press does
+  prv_quick_launch(BUTTON_ID_DOWN);
+  prv_step(s_view, false /* down */, true /* repeating */);
+  pbl_test_assert_eq(s_num_pops, 0);
+  pbl_test_assert_eq(s_view->section, HealthOrbitSectionToday);
+  prv_step(s_view, false /* down */, false /* repeating */);
+  pbl_test_assert_eq(s_num_pops, 1);
 }
