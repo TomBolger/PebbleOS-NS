@@ -6,6 +6,8 @@
 #include <pbl/pp/send.h>
 #include <pbl/services/timeline/timeline_actions.h>
 
+#include <pbl_keyboard.h>
+
 #include <clar.h>
 
 // Test Data
@@ -33,6 +35,8 @@ typedef struct ActionResultData ActionResultData;
 extern ActionResultData *prv_invoke_action(ActionMenu *action_menu,
                                            const TimelineItemAction *action,
                                            const TimelineItem *pin, const char *label);
+extern void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuItem *item,
+                                     void *context);
 
 // Fakes / Helpers
 ///////////////////////////////////////////////////////////
@@ -141,9 +145,55 @@ int pbl_pp_send(struct pbl_pp_session *session, uint16_t endpoint_id, const uint
   return 0;
 }
 
+// The one action menu a test opens, and the keyboard it shows
+static ActionMenu s_menu;
+static ActionMenuConfig s_menu_config;
+static bool s_menu_open;
+static int s_menu_unfreezes;
+static KeyboardConfig s_keyboard_config;
+
+ActionMenu *action_menu_open(WindowStack *window_stack, ActionMenuConfig *config) {
+  cl_assert(!s_menu_open);
+  s_menu_config = *config;
+  s_menu_open = true;
+  return &s_menu;
+}
+
+void *action_menu_get_context(ActionMenu *action_menu) {
+  cl_assert(action_menu == &s_menu && s_menu_open);
+  return s_menu_config.context;
+}
+
+void action_menu_freeze(ActionMenu *action_menu) {
+  cl_assert(action_menu == &s_menu && s_menu_open);
+}
+
+void action_menu_unfreeze(ActionMenu *action_menu) {
+  cl_assert(action_menu == &s_menu && s_menu_open);
+  s_menu_unfreezes++;
+}
+
+void action_menu_close(ActionMenu *action_menu, bool animated) {
+  cl_assert(action_menu == &s_menu && s_menu_open);
+  s_menu_open = false;
+  s_menu_config.did_close(action_menu, nullptr, s_menu_config.context);
+}
+
+bool keyboard_is_supported(void) {
+  return true;
+}
+
+Window *keyboard_window_push(const KeyboardConfig *config) {
+  s_keyboard_config = *config;
+  return (Window *)&s_keyboard_config;
+}
+
 // Setup
 /////////////////////////
 void test_timeline_actions__initialize(void) {
+  s_menu_open = false;
+  s_menu_unfreezes = 0;
+  s_keyboard_config = (KeyboardConfig){};
   s_expected_send_data = nullptr;
   s_sent_action = false;
   s_sent_length = 0;
@@ -412,4 +462,40 @@ void test_timeline_actions__other_labels_kept(void) {
                     "Mute Channel Messages");
   const TimelineItemAction untitled = {.type = TimelineItemActionTypeGeneric};
   cl_assert_equal_s(prv_action_label(&untitled, &untitled), "[Action]");
+}
+
+// Keyboard replies
+///////////////////////////
+
+//! Opens a notification's menu and types a reply in it on the keyboard
+static void prv_open_keyboard_reply(TimelineItem *item) {
+  ActionMenuConfig config = {.context = item};
+  ActionMenu *menu = timeline_actions_push_action_menu(&config, nullptr);
+  cl_assert(menu == &s_menu);
+  const ActionMenuItem reply = {.action_data = &s_reply_action};
+  prv_start_keyboard_reply(menu, &reply, action_menu_get_context(menu));
+  cl_assert(s_keyboard_config.on_cancel);
+}
+
+void test_timeline_actions__keyboard_cancel_unfreezes_menu(void) {
+  TimelineItem item = {.header.type = TimelineItemTypeNotification};
+  prv_open_keyboard_reply(&item);
+  s_keyboard_config.on_cancel(s_keyboard_config.context);
+  cl_assert_equal_i(s_menu_unfreezes, 1);
+  action_menu_close(&s_menu, false);
+}
+
+// The menu can close while the keyboard is up, as the notification popup's does with it when the
+// phone removes the notification: closing or sending then leaves the menu alone
+void test_timeline_actions__keyboard_outlives_menu(void) {
+  TimelineItem item = {.header.type = TimelineItemTypeNotification};
+  prv_open_keyboard_reply(&item);
+  action_menu_close(&s_menu, false);
+  s_keyboard_config.on_cancel(s_keyboard_config.context);
+  cl_assert_equal_i(s_menu_unfreezes, 0);
+
+  prv_open_keyboard_reply(&item);
+  action_menu_close(&s_menu, false);
+  cl_assert(s_keyboard_config.on_submit("On my way", s_keyboard_config.context));
+  cl_assert(s_send_count > 0);
 }
