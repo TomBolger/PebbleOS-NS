@@ -849,14 +849,9 @@ static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) 
   };
 }
 
-//! The kinds of workout's selection moves between them as a round MenuLayer's highlight does: the
-//! edge of its frame leaving the row draws in, then it jumps to the row it lands on, reaching past
-//! that row's far edge, and draws back to it
-#define MENU_SELECTION_SHRINK_MS    100
-#define MENU_SELECTION_LAND_MS      250
-#define MENU_SELECTION_MS           (MENU_SELECTION_SHRINK_MS + MENU_SELECTION_LAND_MS)
-#define MENU_SELECTION_SHRINK_PX    7
-#define MENU_SELECTION_OVERSHOOT_PX 10
+//! The kinds of workout's selection eases out from the row it leaves to the row it lands on, as
+//! quickly as the round pill menus glide to their selection
+#define MENU_SELECTION_MS 150
 
 //! \a from, as far towards \a to as an ease out curve is \a elapsed of \a duration along
 static GRect prv_ease_out_frame(GRect from, GRect to, int32_t elapsed, int32_t duration) {
@@ -867,20 +862,6 @@ static GRect prv_ease_out_frame(GRect from, GRect to, int32_t elapsed, int32_t d
                interpolate_int16(progress, from.size.h, to.size.h));
 }
 
-//! The frame of the selection \a elapsed into its move from the frame \a from to the frame \a to,
-//! Up if \a up
-static GRect prv_menu_selection_frame(GRect from, GRect to, bool up, int16_t elapsed) {
-  if (elapsed < MENU_SELECTION_SHRINK_MS) {
-    const GRect shrunk = GRect(from.origin.x, from.origin.y + (up ? 0 : MENU_SELECTION_SHRINK_PX),
-                               from.size.w, from.size.h - MENU_SELECTION_SHRINK_PX);
-    return prv_ease_out_frame(from, shrunk, elapsed, MENU_SELECTION_SHRINK_MS);
-  }
-  const GRect landing = GRect(to.origin.x, to.origin.y - (up ? MENU_SELECTION_OVERSHOOT_PX : 0),
-                              to.size.w, to.size.h + MENU_SELECTION_OVERSHOOT_PX);
-  return prv_ease_out_frame(landing, to, elapsed - MENU_SELECTION_SHRINK_MS,
-                            MENU_SELECTION_LAND_MS);
-}
-
 //! The selection's pill: round its row as it comes and goes with it, and moving between the rows
 //! as the list's selection moves
 static MenuRoundShape prv_selection_pill(HealthOrbitView *view,
@@ -888,9 +869,9 @@ static MenuRoundShape prv_selection_pill(HealthOrbitView *view,
   const GSize display = view->layer.bounds.size;
   if (view->list == HealthOrbitListWorkoutKinds && view->selection_from != view->week_selection) {
     const GRect to = health_orbit_kind_row_frame(display, view->week_selection);
-    const GRect frame = prv_menu_selection_frame(
-        health_orbit_kind_row_frame(display, view->selection_from), to,
-        view->week_selection < view->selection_from, view->selection_travel);
+    const GRect frame =
+        prv_ease_out_frame(health_orbit_kind_row_frame(display, view->selection_from), to,
+                           view->selection_travel, MENU_SELECTION_MS);
     MenuRoundShape pill = {};
     menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, to.size.h, 0, &pill);
     return pill;
@@ -1539,7 +1520,7 @@ static void prv_move_selection(HealthOrbitView *view, bool down) {
   view->week_selection = next;
   view->selection_travel = 0;
   if (view->list == HealthOrbitListWorkoutKinds) {
-    // As a round MenuLayer moves its selection, timed in the drawing
+    // Eased in the drawing
     prv_add_int16(&transition, &view->selection_travel, MENU_SELECTION_MS, 0, MENU_SELECTION_MS,
                   prv_linear_curve);
   } else {
