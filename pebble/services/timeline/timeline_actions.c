@@ -48,6 +48,9 @@
 #include <kernel/ui/modals/modal_manager.h>
 #include <popups/notifications/notification_window.h>
 #include <process_state/app_state/app_state.h>
+#ifdef CONFIG_PEBBLE_KEYBOARD
+#include <pbl_keyboard.h>
+#endif
 
 PBL_LOG_MODULE_DECLARE(service_timeline, CONFIG_SERVICE_TIMELINE_LOG_LEVEL);
 
@@ -61,11 +64,23 @@ typedef struct {
   EventServiceInfo event_service_info;
 } VoiceResponseData;
 
+#ifdef CONFIG_PEBBLE_KEYBOARD
+typedef struct {
+  void *action_data;
+  ActionMenu *action_menu;
+  TimelineItem *item; //!< A copy, for the notification's window may be reloaded while typing
+  char *text;         //!< The reply, kept until the action is done
+} KeyboardResponseData;
+#endif
+
 typedef struct ActionResultData {
   EventServiceInfo event_service_info;
   ActionMenu *action_menu;
   ProgressWindow *progress_window; //!< For showing progress of long requests
   VoiceResponseData *voice_data;
+#ifdef CONFIG_PEBBLE_KEYBOARD
+  KeyboardResponseData *keyboard_data;
+#endif
   bool standalone_action; //!< This action was performed without a previous action menu
 
   struct {
@@ -116,9 +131,18 @@ static void prv_reset_session_responsiveness(void) {
                                     0, nullptr);
 }
 
+static bool prv_has_response_window(const ActionResultData *data) {
+#ifdef CONFIG_PEBBLE_KEYBOARD
+  if (data->keyboard_data) {
+    return true;
+  }
+#endif
+  return data->voice_data != nullptr;
+}
+
 static WindowStack *prv_get_window_stack(ActionResultData *data) {
-  return window_manager_get_window_stack(data->voice_data ? ModalPriorityVoice
-                                                          : ModalPriorityNotification);
+  return window_manager_get_window_stack(prv_has_response_window(data) ? ModalPriorityVoice
+                                                                       : ModalPriorityNotification);
 }
 
 static void prv_cleanup_voice_data(VoiceResponseData *data) {
@@ -130,6 +154,14 @@ static void prv_cleanup_voice_data(VoiceResponseData *data) {
   timeline_item_destroy(data->context);
   applib_free(data);
 }
+
+#ifdef CONFIG_PEBBLE_KEYBOARD
+static void prv_cleanup_keyboard_data(KeyboardResponseData *data) {
+  timeline_item_destroy(data->item);
+  applib_free(data->text);
+  applib_free(data);
+}
+#endif
 
 static void prv_cancel_response_timer(ActionResultData *data) {
   if (evented_timer_exists(data->response.timer)) {
@@ -162,6 +194,13 @@ static void prv_cleanup_action_result(ActionResultData *data, bool succeeded) {
     prv_cleanup_voice_data(data->voice_data);
     data->voice_data = nullptr;
   }
+
+#ifdef CONFIG_PEBBLE_KEYBOARD
+  if (data->keyboard_data) {
+    prv_cleanup_keyboard_data(data->keyboard_data);
+    data->keyboard_data = nullptr;
+  }
+#endif
 
   if (data->chaining_data.notif) {
     timeline_item_destroy(data->chaining_data.notif);
@@ -872,10 +911,73 @@ static void prv_start_voice_reply(ActionMenu *action_menu, const ActionMenuItem 
 }
 #endif
 
+#ifdef CONFIG_PEBBLE_KEYBOARD
+// The text is sent as a canned or dictated reply is. The keyboard closes after this returns, so
+// the progress and the result are shown over it.
+static bool prv_keyboard_submit(const char *text, void *context) {
+  KeyboardResponseData *data = context;
+  data->text = applib_malloc(strlen(text) + 1);
+  if (!data->text) {
+    return false;
+  }
+  strcpy(data->text, text);
+
+  ActionMenuItem item = {
+    .label = data->text,
+    .action_data = data->action_data,
+  };
+  prv_do_action_analytics(data->item, &item);
+
+  ActionResultData *action_result =
+      prv_invoke_remote_action(data->action_menu, data->action_data, data->item, data->text);
+  if (action_result) {
+    action_result->keyboard_data = data;
+  } else {
+    action_menu_unfreeze(data->action_menu);
+    prv_cleanup_keyboard_data(data);
+  }
+  return true;
+}
+
+static void prv_keyboard_cancel(void *context) {
+  KeyboardResponseData *data = context;
+  action_menu_unfreeze(data->action_menu);
+  prv_cleanup_keyboard_data(data);
+}
+
+static void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuItem *item,
+                                     void *context) {
+  TimelineActionMenu *timeline_action_menu = context;
+  action_menu_freeze(action_menu);
+
+  KeyboardResponseData *data = applib_zalloc(sizeof(KeyboardResponseData));
+  PBL_ASSERTN(data);
+  *data = (KeyboardResponseData){
+    .action_data = item->action_data,
+    .action_menu = action_menu,
+    // Make a copy of the TimelineItem to avoid use-after-free if the notification window's
+    // swap layer is reloaded while the keyboard is up
+    .item = timeline_item_copy(timeline_action_menu->item),
+  };
+  PBL_ASSERTN(data->item);
+
+  const KeyboardConfig config = {
+    .title = "Reply",
+    .on_submit = prv_keyboard_submit,
+    .on_cancel = prv_keyboard_cancel,
+    .context = data,
+  };
+  if (!keyboard_window_push(&config)) {
+    prv_keyboard_cancel(data);
+  }
+}
+#endif
+
 typedef enum ReplyOption {
   ReplyOption_Voice,
   ReplyOption_Template,
   ReplyOption_Emoji,
+  ReplyOption_Keyboard,
   ReplyOptionCount,
 } ReplyOption;
 
@@ -892,6 +994,12 @@ static bool prv_is_reply_option_supported(ReplyOption option, TimelineItemAction
     case ReplyOption_Emoji:
       // If this attribute isn't found, we want to support emoji by default
       return attribute_get_uint8(&action->attr_list, AttributeIdEmojiSupported, true);
+    case ReplyOption_Keyboard:
+#ifdef CONFIG_PEBBLE_KEYBOARD
+      return keyboard_is_supported();
+#else
+      return false;
+#endif
     default:
       PBL_LOG_WRN("Unknown reply option");
       return false;
@@ -935,12 +1043,24 @@ static ActionMenuLevel *prv_create_responses_level(TimelineItemAction *action,
       .label = pbl_i18n_get("Emoji", root_level),
       .is_leaf = 0,
     },
+#ifdef CONFIG_PEBBLE_KEYBOARD
+    {
+      .label = pbl_i18n_get("Keyboard", root_level),
+      .perform_action = prv_start_keyboard_reply,
+      .action_data = action,
+    },
+#else
+    {
+      // This should never get used because prv_is_reply_option_supported() will return false
+    },
+#endif
   };
   ActionMenuLevel *(*level_getters[ReplyOptionCount])(ActionMenuLevel *, TimelineItemAction *,
                                                       void *) = {
     nullptr,
     prv_create_template_level_from_action,
     prv_create_emoji_level_from_action,
+    nullptr,
   };
 
   unsigned int item = 0;
