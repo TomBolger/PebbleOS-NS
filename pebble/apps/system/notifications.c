@@ -3,6 +3,7 @@
 
 #include "notifications.h"
 
+#include "notifications_banner.h"
 #include "notifications_history.h"
 #include "notifications_round_path.h"
 #include "notifications_shade.h"
@@ -38,6 +39,7 @@
 #include <applib/ui/dialogs/simple_dialog.h>
 #include <applib/ui/menu_cell_layer.h>
 #include <applib/ui/menu_layer_private.h>
+#include <applib/ui/menu_layer_round.h>
 #include <applib/ui/ui.h>
 #include <kernel/ui/system_icons.h>
 #include <popups/notifications/notification_window.h>
@@ -45,6 +47,7 @@
 #include <resource/resource_ids.auto.h>
 #include <shell/prefs.h>
 #include <shell/system_theme.h>
+#include <shell/system_theme_style.h>
 
 typedef struct LoadedNotificationNode {
   ListNode node;
@@ -57,6 +60,11 @@ typedef struct NotificationsData {
   Window window;
   MenuLayer menu_layer;
   TextLayer text_layer;
+#if PBL_ROUND
+  //! The banner on its own, while there is no list to carry it
+  Layer empty_banner_layer;
+  GBitmap *bell;
+#endif
   NotificationShade shade;
   LoadedNotificationNode *loaded_notification_list;
   EventServiceInfo notification_event_info;
@@ -442,22 +450,25 @@ static int16_t prv_stack_arc_clearance(const Layer *cell_layer, GRect bounds) {
   return prv_stack_arc_x(STACK_LINE_EDGE + STACK_LINE_WIDTH, dy) + STACK_LINE_GAP;
 }
 
-// Round lists slide like rectangular ones and stop the first and last rows one row from the
-// middle instead of leaving half the screen empty: the space above is section 0's header, the
-// space below content past the last row.
-#define ROUND_MIN_TOP_SPACE 12
-
+// Round lists slide like rectangular ones and stop the last row one row from the middle instead
+// of leaving half the screen empty. A banner hangs above the first row; its height puts the first
+// notification in the second row position, under section 0's header if it has one.
 static int16_t prv_round_end_space(int16_t end_row_height) {
   const int16_t space = PBL_DISPLAY_HEIGHT / 2 - end_row_height / 2 - prv_cell_height();
   return (space > 0) ? space : 0;
+}
+
+//! Height of the banner for a list that starts with this row (none for an empty list).
+static int16_t prv_round_banner_height(const NotificationShadeRow *first) {
+  const int16_t lead = prv_row_is_header(first) ? prv_full_row_height(first) : 0;
+  return notifications_banner_height(PBL_DISPLAY_HEIGHT, prv_cell_height(), lead);
 }
 
 static int16_t prv_round_space_above(const NotificationsData *data) {
   if (notification_shade_row_count(&data->shade) == 0) {
     return 0;
   }
-  const int16_t space = prv_round_end_space(prv_row_height_at(data, 0)) - prv_cell_height();
-  return (space > ROUND_MIN_TOP_SPACE) ? space : ROUND_MIN_TOP_SPACE;
+  return prv_round_banner_height(notification_shade_row(&data->shade, 0));
 }
 
 static int16_t prv_round_space_below(const NotificationsData *data) {
@@ -680,6 +691,58 @@ static void prv_draw_item_row(GContext *ctx, const Layer *cell_layer, GRect boun
     prv_draw_caret(ctx, GPoint(right - 4, middle), false);
   }
 }
+
+#if PBL_ROUND
+//! The cap of a circle hanging from above the screen, as a notification card's banner does, with
+//! the app's bell and, beside it, how many notifications there are: stacks and sections hide that.
+//! The cap is as deep as the banner over the apps in the launcher: the space that list leaves
+//! above its first row, less the gap its pills keep. It never runs past the header it hangs in.
+static int16_t prv_banner_cap_height(int16_t height) {
+  const SystemThemeLauncherStyle *style =
+      &system_theme_get_style_for_size(system_theme_get_content_size())->launcher;
+  const int16_t row_h = menu_round_row_height(PBL_DISPLAY_HEIGHT, style->focused_cell_height,
+                                              style->unfocused_cell_height, 0 /* subtitle_h */);
+  const int16_t cap =
+      menu_round_end_space(PBL_DISPLAY_HEIGHT, row_h, row_h) - (2 * MENU_ROUND_PILL_INSET_Y);
+  return PBL_MIN(cap, height);
+}
+
+static void prv_draw_banner(GContext *ctx, int16_t height) {
+  height = prv_banner_cap_height(height);
+  const int16_t radius = BANNER_CIRCLE_RADIUS;
+  const int16_t middle = PBL_DISPLAY_WIDTH / 2;
+  const int16_t center_y = notifications_banner_center_y(height, radius);
+  graphics_context_set_fill_color(ctx, DEFAULT_NOTIFICATION_COLOR);
+  graphics_fill_oval(ctx, GRect(middle - radius, center_y - radius, 2 * radius, 2 * radius),
+                     GOvalScaleModeFitCircle);
+
+  // As in the launcher, the content sits a little below the cap's middle, where it is wider
+  const int16_t content_y = (height / 2) + 3;
+  GSize bell_size = GSizeZero;
+  if (s_data->bell) {
+    bell_size = gbitmap_get_bounds(s_data->bell).size;
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(
+        ctx, s_data->bell,
+        &GRect(middle - bell_size.w / 2, content_y - (bell_size.h / 2), bell_size.w, bell_size.h));
+  }
+  const unsigned int count = notification_shade_count(&s_data->shade);
+  if (count > 0) {
+    char text[6];
+    snprintf(text, sizeof(text), "%u", count);
+    const int16_t font_height = notification_style_scaled_points(14);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(
+        ctx, text, notification_style_scaled_font(14, true),
+        GRect(middle + bell_size.w / 2 + 6, content_y - (font_height / 2) - 3, 36, font_height + 4),
+        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  }
+}
+
+static void prv_draw_empty_banner(Layer *layer, GContext *ctx) {
+  prv_draw_banner(ctx, layer->bounds.size.h);
+}
+#endif
 
 static void prv_draw_dismiss_all_row(GContext *ctx, const Layer *cell_layer) {
   const GRect bounds = cell_layer->bounds;
@@ -966,6 +1029,7 @@ static int16_t prv_get_header_height(MenuLayer *menu_layer, uint16_t section_ind
 
 static void prv_draw_header(GContext *ctx, const Layer *cell_layer, uint16_t section_index,
                             void *context) {
+  prv_draw_banner(ctx, cell_layer->bounds.size.h);
 }
 #endif
 
@@ -984,6 +1048,9 @@ static void prv_update_text_layer_visibility(NotificationsData *data) {
   const bool empty = (notification_shade_count(&data->shade) == 0);
   layer_set_hidden((Layer *)&data->menu_layer, empty);
   layer_set_hidden((Layer *)&data->text_layer, !empty);
+#if PBL_ROUND
+  layer_set_hidden(&data->empty_banner_layer, !empty);
+#endif
 }
 
 //! Keeps the selection on the same notification (or the header or stack holding it) after the
@@ -1149,6 +1216,14 @@ static void prv_window_load(Window *window) {
       menu_layer, shell_prefs_get_menu_scroll_vibe_behavior() == MenuScrollVibeOnLocked);
   layer_add_child(&window->layer, menu_layer_get_layer(menu_layer));
 
+#if PBL_ROUND
+  data->bell = gbitmap_create_with_resource(RESOURCE_ID_NOTIFICATIONS_APP_GLANCE);
+  layer_init(&data->empty_banner_layer,
+             &GRect(0, 0, window->layer.bounds.size.w, prv_round_banner_height(nullptr)));
+  layer_set_update_proc(&data->empty_banner_layer, prv_draw_empty_banner);
+  layer_add_child(&window->layer, &data->empty_banner_layer);
+#endif
+
   TextLayer *text_layer = &data->text_layer;
   const int16_t margin = 10;
   const GFont font = notification_style_scaled_font(24, true);
@@ -1218,6 +1293,10 @@ static void prv_handle_deinit(void) {
   NotificationsData *data = app_state_get_user_data();
   prv_fold_finish(data, false);
   menu_layer_deinit(&data->menu_layer);
+#if PBL_ROUND
+  layer_deinit(&data->empty_banner_layer);
+  gbitmap_destroy(data->bell);
+#endif
   event_service_client_unsubscribe(&data->notification_event_info);
   prv_loaded_notification_list_deinit(data->loaded_notification_list);
   notification_shade_deinit(&data->shade);
