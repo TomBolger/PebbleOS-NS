@@ -691,7 +691,13 @@ static void PBL_NOINLINE prv_process_minute_data_tail(time_t utc_sec) {
       activity_algorithm_metrics_changed_notification();
       s_activity_state.cur_day_index = cur_day_index;
 
-      // Remove sessions that belong to the prior day
+      // Keep the deep sleep of the night that ended yesterday, then remove the prior day's
+      // sessions
+      struct pbl_settings_file *file = activity_private_settings_open();
+      if (file) {
+        activity_sessions_prv_store_past_nights(file, utc_sec);
+        activity_private_settings_close(file);
+      }
       activity_sessions_prv_remove_out_of_range_activity_sessions(utc_sec,
                                                                   false /*remove_ongoing*/);
       activity_insights_recalculate_stats();
