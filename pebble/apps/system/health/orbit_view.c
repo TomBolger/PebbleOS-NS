@@ -145,6 +145,11 @@ struct HealthOrbitView {
   int16_t week_selection;
   int16_t selection_from;
   int16_t selection_travel;
+  //! The week's day on its top row, the one that was as the days scroll, and how far up they have
+  //! scrolled from today's
+  int16_t list_top;
+  int16_t list_top_from;
+  int16_t list_scroll;
   //! Whether the card and the week are drawn, both as one turns into the other
   bool card_shown;
   bool week_shown;
@@ -853,9 +858,9 @@ static int32_t prv_row_path_length(HealthOrbitView *view, int index) {
 //! The pill each row of the week is in: a ball leaving the notch, stretching into its pill on the
 //! way to its row
 static void prv_get_week_rows(HealthOrbitView *view,
-                              MenuRoundShape rows_out[HEALTH_ORBIT_LIST_MAX_ROWS]) {
+                              MenuRoundShape rows_out[HEALTH_ORBIT_LIST_MAX_ROWS + 1]) {
   const GSize display = view->layer.bounds.size;
-  for (int i = 0; i < HEALTH_ORBIT_LIST_MAX_ROWS; i++) {
+  for (int i = 0; i <= HEALTH_ORBIT_LIST_MAX_ROWS; i++) {
     health_orbit_list_row(display, view->list, i, &rows_out[i]);
   }
   for (int i = 0; i < HEALTH_ORBIT_LIST_MAX_ROWS; i++) {
@@ -873,6 +878,42 @@ static void prv_get_week_rows(HealthOrbitView *view,
     const int32_t length = prv_row_path_length(view, i);
     rows_out[i] = menu_round_morph(&ball, &rows_out[i], (travel * 1000) / PBL_MAX(length, 1));
   }
+}
+
+//! The pills of the days of the week, from the day returned, as the days scroll by: the rows where
+//! they are while the days rest, and \a clip_out set to where the rows show as they scroll
+static int prv_get_day_rows(HealthOrbitView *view,
+                            const MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1],
+                            MenuRoundShape day_rows_out[HEALTH_ORBIT_WEEK_DRAWN_ROWS],
+                            GRect *clip_out) {
+  const int16_t pitch = HEALTH_WEEK_ROW_PITCH;
+  if (view->list_scroll == view->list_top * pitch) {
+    for (int i = 0; i < HEALTH_ORBIT_WEEK_DRAWN_ROWS; i++) {
+      day_rows_out[i] = rows[i];
+    }
+    *clip_out = GRect(0, 0, 0, 0);
+    return view->list_top;
+  }
+  // The day on the top row as far as they have scrolled, and how far past it
+  const int first = (view->list_scroll >= 0) ? (view->list_scroll / pitch)
+                                             : -((pitch - 1 - view->list_scroll) / pitch);
+  const int16_t past = view->list_scroll - first * pitch;
+  // Only the days on the rows before and after the scroll, none it overshoots to
+  const int shown_from = PBL_MIN(view->list_top_from, view->list_top);
+  const int shown_to = PBL_MAX(view->list_top_from, view->list_top) + HEALTH_ORBIT_WEEK_NUM_ROWS;
+  const GSize display = view->layer.bounds.size;
+  for (int i = 0; i < HEALTH_ORBIT_WEEK_DRAWN_ROWS; i++) {
+    const int day = first + i;
+    if (day < shown_from || day >= shown_to ||
+        !health_orbit_week_row_scrolled(display, i, past, &day_rows_out[i])) {
+      day_rows_out[i] = (MenuRoundShape){};
+    }
+  }
+  // The days scroll in and out under the edges of the rows at rest
+  const int16_t top = rows[0].box.origin.y;
+  const int16_t bottom = grect_get_max_y(&rows[HEALTH_ORBIT_WEEK_NUM_ROWS - 1].box);
+  *clip_out = GRect(0, top, display.w, bottom - top);
+  return first;
 }
 
 //! Draws the cards, the leaving one's rings with their tracks until the colors swap
@@ -930,8 +971,8 @@ static GRect prv_ease_out_frame(GRect from, GRect to, int32_t elapsed, int32_t d
 
 //! The selection's pill: round its row as it comes and goes with it, and moving between the rows
 //! as the list's selection moves
-static MenuRoundShape prv_selection_pill(HealthOrbitView *view,
-                                         const MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS]) {
+static MenuRoundShape prv_selection_pill(
+    HealthOrbitView *view, const MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1]) {
   const GSize display = view->layer.bounds.size;
   if (view->list == HealthOrbitListWorkoutKinds && view->selection_from != view->week_selection) {
     const GRect to = health_orbit_kind_row_frame(display, view->week_selection);
@@ -942,9 +983,12 @@ static MenuRoundShape prv_selection_pill(HealthOrbitView *view,
     menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, to.size.h, 0, &pill);
     return pill;
   }
-  const int16_t distance = (view->week_selection - view->selection_from) * prv_list_pitch(view);
+  // Between the rows it is on, where the days rest before and after they scroll
+  const int from = view->selection_from - view->list_top_from;
+  const int to = view->week_selection - view->list_top;
+  const int16_t distance = (to - from) * prv_list_pitch(view);
   const int32_t progress = distance ? ((int32_t)view->selection_travel * 1000 / distance) : 1000;
-  return menu_round_morph(&rows[view->selection_from], &rows[view->week_selection], progress);
+  return menu_round_morph(&rows[from], &rows[to], progress);
 }
 
 static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
@@ -958,14 +1002,19 @@ static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
     prv_draw_cards(ctx, view);
   }
   if (view->week_shown) {
-    MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS];
+    MenuRoundShape rows[HEALTH_ORBIT_LIST_MAX_ROWS + 1];
     prv_get_week_rows(view, rows);
     const MenuRoundShape highlight = prv_selection_pill(view, rows);
     switch (view->list) {
-      case HealthOrbitListWeek:
-        health_orbit_week_draw(ctx, view->section, view->health_data, rows,
-                               view->week_header_offset_y, &highlight, view->crown, view);
+      case HealthOrbitListWeek: {
+        MenuRoundShape day_rows[HEALTH_ORBIT_WEEK_DRAWN_ROWS];
+        GRect clip;
+        const int first_day = prv_get_day_rows(view, rows, day_rows, &clip);
+        health_orbit_week_draw(ctx, view->section, view->health_data, first_day, day_rows,
+                               (clip.size.h > 0) ? &clip : nullptr, view->week_header_offset_y,
+                               &highlight, view->crown, view);
         break;
+      }
       case HealthOrbitListWorkoutKinds:
         health_orbit_workout_draw_kinds(ctx, &view->workout, rows, view->week_header_offset_y,
                                         &highlight, view->kind_icons, view);
@@ -1191,6 +1240,8 @@ static void prv_rest(HealthOrbitView *view) {
   view->week_header_offset_y = 0;
   view->selection_from = view->week_selection;
   view->selection_travel = 0;
+  view->list_top_from = view->list_top;
+  view->list_scroll = view->list_top * HEALTH_WEEK_ROW_PITCH;
   view->workout.status_from = view->workout.status;
   view->workout.status_roll = 0;
   view->workout.countdown_from = view->workout.countdown;
@@ -1416,11 +1467,6 @@ static uint32_t prv_row_out_delay(int index) {
   return FRAMES(4 + index / 2);
 }
 
-//! The row of the week for a day: its own, or the oldest for a day before the week
-static int prv_week_row(int day) {
-  return PBL_MIN(day, HEALTH_ORBIT_WEEK_NUM_ROWS - 1);
-}
-
 //! Select, or Back from the days opened from the week: the card's rings snap back and its bubbles
 //! pop out as it drops away, the sidebar turns a quarter round back to the top into the banner, and
 //! the week's rows drop out of its notch, the most recent first, each a ball stretching into its
@@ -1438,8 +1484,8 @@ static void prv_animate_week_in(HealthOrbitView *view) {
   const GSize display = view->layer.bounds.size;
   Transition transition = {};
   if (view->days) {
-    // The week comes back with the day selected, or the row nearest it
-    view->week_selection = prv_week_row(view->day);
+    // The week comes back with the day selected, scrolled as far as it takes
+    view->week_selection = view->day;
     view->days = false;
     prv_add_orbit_turn(view, &transition, &view->swap, 0, 0);
   } else {
@@ -1447,6 +1493,11 @@ static void prv_animate_week_in(HealthOrbitView *view) {
     view->week_selection = 0;
   }
   view->selection_from = view->week_selection;
+  view->list_top = (view->list == HealthOrbitListWeek)
+                       ? health_orbit_week_top_day(view->week_selection, HEALTH_ORBIT_WEEK_NUM_DAYS)
+                       : 0;
+  view->list_top_from = view->list_top;
+  view->list_scroll = view->list_top * HEALTH_WEEK_ROW_PITCH;
   view->week = true;
   view->week_shown = true;
 
@@ -1571,10 +1622,13 @@ static void prv_show_section(HealthOrbitView *view, HealthOrbitSection section) 
 }
 
 //! Up or Down in the week: the outline moves to the day above or below as the timeline's selection
-//! moves, stopping at the ends, where all the days show
+//! moves, the days scrolling up under it once it is on the middle row as a round list's do, until
+//! the oldest is on the bottom row, and stopping at the ends
 static void prv_move_selection(HealthOrbitView *view, bool down) {
+  const bool week = (view->list == HealthOrbitListWeek);
+  const int num_rows = week ? HEALTH_ORBIT_WEEK_NUM_DAYS : health_orbit_list_num_rows(view->list);
   const int next = view->week_selection + (down ? 1 : -1);
-  if (next < 0 || next >= health_orbit_list_num_rows(view->list)) {
+  if (next < 0 || next >= num_rows) {
     return;
   }
   prv_finish(view);
@@ -1586,9 +1640,22 @@ static void prv_move_selection(HealthOrbitView *view, bool down) {
     // Eased in the drawing
     prv_add_int16(&transition, &view->selection_travel, MENU_SELECTION_MS, 0, MENU_SELECTION_MS,
                   prv_linear_curve);
-  } else {
-    prv_add_int16(&transition, &view->selection_travel,
-                  down ? prv_list_pitch(view) : -prv_list_pitch(view), 0, SLIDE_MS,
+    prv_play(view, &transition);
+    return;
+  }
+  view->list_top_from = view->list_top;
+  if (week) {
+    view->list_top = health_orbit_week_top_day(next, num_rows);
+  }
+  const int16_t pitch = prv_list_pitch(view);
+  const int16_t travel =
+      ((next - view->list_top) - (view->selection_from - view->list_top_from)) * pitch;
+  if (travel) {
+    prv_add_int16(&transition, &view->selection_travel, travel, 0, SLIDE_MS,
+                  timeline_animation_interpolate_moook_soft);
+  }
+  if (view->list_top != view->list_top_from) {
+    prv_add_int16(&transition, &view->list_scroll, view->list_top * pitch, 0, SLIDE_MS,
                   timeline_animation_interpolate_moook_soft);
   }
   prv_play(view, &transition);

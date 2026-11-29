@@ -16,7 +16,12 @@
 #include <applib/graphics/graphics.h>
 #include <applib/ui/menu_layer_round.h>
 
+//! Rows the week shows, a week of days
 #define HEALTH_ORBIT_WEEK_NUM_ROWS PBL_DAY_PER_WEEK
+//! Days the list of the week scrolls through, all the watch keeps
+#define HEALTH_ORBIT_WEEK_NUM_DAYS HEALTH_DATA_NUM_DAYS
+//! Rows drawn, one more than shows as the days scroll by
+#define HEALTH_ORBIT_WEEK_DRAWN_ROWS (HEALTH_ORBIT_WEEK_NUM_ROWS + 1)
 
 //! Whether a section has a week to show
 bool health_orbit_week_has_section(HealthOrbitSection section);
@@ -25,10 +30,14 @@ bool health_orbit_week_has_section(HealthOrbitSection section);
 void health_orbit_week_get_rest_rows(MenuRoundShape rows_out[HEALTH_ORBIT_WEEK_NUM_ROWS]);
 
 //! Draws the week of \a section, each row in the pill \a rows has for it, its text showing as far
-//! as the pill has grown, and the line above them \a header_offset_y below where it rests.
+//! as the pill has grown, and the line above them \a header_offset_y below where it rests. The line
+//! has the average of the week, however far back the rows have scrolled.
+//! @param first_day The day of the first row, how many days before today
+//! @param rows_clip Where the rows show, or nullptr for anywhere
 //! @param highlight The pill the selection's outline goes round, over the rows, or nullptr
 //! @param crown The crown to put by the best day, or nullptr
 void health_orbit_week_draw(GContext *ctx, HealthOrbitSection section, HealthData *health_data,
-                            const MenuRoundShape rows[HEALTH_ORBIT_WEEK_NUM_ROWS],
-                            int16_t header_offset_y, const MenuRoundShape *highlight,
-                            GDrawCommandImage *crown, void *i18n_owner);
+                            int first_day, const MenuRoundShape rows[HEALTH_ORBIT_WEEK_DRAWN_ROWS],
+                            const GRect *rows_clip, int16_t header_offset_y,
+                            const MenuRoundShape *highlight, GDrawCommandImage *crown,
+                            void *i18n_owner);
