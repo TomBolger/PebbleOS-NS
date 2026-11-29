@@ -113,18 +113,30 @@ typedef struct StepActivity {
   uint32_t steps_by_end;
 } StepActivity;
 
-static void prv_end_step_activity(StepActivity *activity, uint32_t total, int32_t day_steps,
+//! Where the minutes' steps go among the day's: after those they lack, scaled down if they have
+//! more
+typedef struct StepPlacement {
+  int32_t offset;
+  uint32_t scaled_total;
+  uint32_t total;
+} StepPlacement;
+
+static int32_t prv_place(const StepPlacement *placement, uint32_t steps) {
+  return placement->offset + (int64_t)steps * placement->scaled_total / placement->total;
+}
+
+static void prv_end_step_activity(StepActivity *activity, const StepPlacement *placement,
                                   HealthSpans *walks) {
   if (activity->start >= 0 && activity->last + 1 - activity->start >= STEP_ACTIVITY_MIN_MINUTES) {
-    health_data_spans_add(walks, (int64_t)activity->steps_before * day_steps / total,
-                          (int64_t)activity->steps_by_end * day_steps / total);
+    health_data_spans_add(walks, prv_place(placement, activity->steps_before),
+                          prv_place(placement, activity->steps_by_end));
   }
   activity->start = -1;
   activity->inactive = 0;
 }
 
 void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, int32_t day_steps,
-                            HealthSpans *walks_out) {
+                            bool day_over, HealthSpans *walks_out) {
   *walks_out = (HealthSpans){};
   uint32_t total = 0;
   for (uint32_t i = 0; i < num_minutes; i++) {
@@ -133,6 +145,12 @@ void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, i
   if (total == 0 || day_steps <= 0) {
     return;
   }
+  const uint32_t scaled_total = PBL_MIN(total, (uint32_t)day_steps);
+  const StepPlacement placement = {
+    .offset = day_over ? (day_steps - scaled_total) : 0,
+    .scaled_total = scaled_total,
+    .total = total,
+  };
   // The walk and run detectors run side by side, a minute fast enough for both counting for both
   StepActivity activities[] = {
     {.min_steps = WALK_MIN_STEPS_PER_MIN, .max_steps = RUN_MIN_STEPS_PER_MIN, .start = -1},
@@ -155,13 +173,13 @@ void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, i
         activity->steps_by_end = steps;
       } else if (activity->start >= 0 &&
                  ++activity->inactive > STEP_ACTIVITY_MAX_INACTIVE_MINUTES) {
-        prv_end_step_activity(activity, total, day_steps, walks_out);
+        prv_end_step_activity(activity, &placement, walks_out);
       }
     }
   }
   // Those going on at the end of the minutes, as the algorithm reports them going on
   for (size_t k = 0; k < PBL_ARRAY_SIZE(activities); k++) {
-    prv_end_step_activity(&activities[k], total, day_steps, walks_out);
+    prv_end_step_activity(&activities[k], &placement, walks_out);
   }
 }
 
@@ -190,7 +208,7 @@ static PBL_NOINLINE void prv_read_walks(int days_ago, int32_t day_steps, HealthS
     return;
   }
   if (activity_get_minute_steps(minute_steps, num_minutes, start)) {
-    health_data_find_walks(minute_steps, num_minutes, day_steps, walks_out);
+    health_data_find_walks(minute_steps, num_minutes, day_steps, days_ago > 0, walks_out);
   }
   app_free(minute_steps);
 }
