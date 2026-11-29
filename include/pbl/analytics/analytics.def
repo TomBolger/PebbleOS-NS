@@ -156,3 +156,9 @@ PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(display_flush_time_ms)
 // Time the touch controller spent in active scan, estimated from the wake
 // window following each interrupt.
 PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_driver_awake_time_ms)
+// Touch controller interrupts, and the reads they led to, since the previous heartbeat. A read
+// is late 300 ms or more after its interrupt, behind other work on its queue.
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_irq_count)
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_count)
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_late_count)
+PBL_ANALYTICS_METRIC_DEFINE_UNSIGNED(touch_read_latency_max_ms)
