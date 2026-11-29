@@ -10,6 +10,10 @@
 //! List of all animations that were created in the current test in order of creation.
 ListNode *s_animations;
 
+//! Calls made on animations that had already finished, whose handles a real animation service has
+//! destroyed by then
+static int s_finished_animation_calls;
+
 // Fake implementations of the real animation interface.
 /////////////////////////////////////////////////////////////
 
@@ -172,6 +176,9 @@ bool animation_set_elapsed(Animation *animation_h, uint32_t elapsed_ms) {
   if (!animation) {
     return false;
   }
+  if (animation->is_completed && !animation->scheduled) {
+    s_finished_animation_calls++;
+  }
   if (animation->duration_ms <= elapsed_ms) {
     animation->is_completed = true;
     animation_unschedule(animation_h);
@@ -256,6 +263,11 @@ void fake_animation_cleanup(void) {
   }
 
   s_animations = nullptr;
+  s_finished_animation_calls = 0;
+}
+
+int fake_animation_finished_animation_calls(void) {
+  return s_finished_animation_calls;
 }
 
 void fake_animation_complete(Animation *animation) {
