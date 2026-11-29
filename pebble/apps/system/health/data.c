@@ -450,10 +450,6 @@ int32_t health_data_current_calories_get(HealthData *health_data) {
   return health_data->current_calories;
 }
 
-int32_t health_data_current_active_seconds_get(HealthData *health_data) {
-  return health_data->current_active_seconds;
-}
-
 static int32_t prv_health_data_get_n_average_chunks(HealthData *health_data, int number_of_chunks) {
   uint32_t total_steps_avg = 0;
   for (int i = 0; (i < ACTIVITY_NUM_METRIC_AVERAGES) && (i < number_of_chunks); i++) {
@@ -550,6 +546,8 @@ static PBL_NOINLINE void prv_load_past_day(HealthDayData *day) {
       }
     }
   }
+  // The day is over, so its typical by now is the whole day's
+  day->typical_steps_by_now = day->typical_steps;
   if (!activity_get_metric_typical(ActivityMetricSleepTotalSeconds, local_tm.tm_wday,
                                    &day->typical_sleep)) {
     day->typical_sleep = 0;

@@ -114,8 +114,8 @@ struct HealthOrbitView {
   //! Radius of the bubbles of the sections away from the notch
   int16_t neighbour_radius;
 
-  //! Whether the overview of a day shows, chosen on the orbit of days in place of the sections, or
-  //! is coming in
+  //! Whether a day's card shows, chosen on the orbit of days in place of the sections, or is
+  //! coming in
   bool days;
   //! Day shown, how many days before today, or coming in
   int16_t day;

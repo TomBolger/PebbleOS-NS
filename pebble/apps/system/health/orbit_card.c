@@ -257,11 +257,6 @@ static OrbitRing prv_workout_ring(const HealthWorkoutData *workout) {
   };
 }
 
-//! Whether a card is laid out as the Today card: today's, or a day's overview
-static bool prv_is_day_card(const HealthOrbitCard *card) {
-  return card->section == HealthOrbitSectionToday;
-}
-
 //! The day a card shows: its own, or today, read into \a today
 static const HealthDayData *prv_get_day(const HealthOrbitCard *card, HealthData *health_data,
                                         HealthDayData *today) {
@@ -276,12 +271,6 @@ static const HealthDayData *prv_get_day(const HealthOrbitCard *card, HealthData 
 static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, HealthDayData *today,
                          OrbitRing rings_out[HEALTH_ORBIT_CARD_MAX_RINGS]) {
   const HealthDayData *day = prv_get_day(card, health_data, today);
-  if (prv_is_day_card(card)) {
-    rings_out[0] = prv_steps_ring(day, TODAY_STEPS_RING_OUTER, TODAY_RING_THICKNESS);
-    rings_out[1] =
-        prv_sleep_ring(day, TODAY_SLEEP_RING_OUTER, TODAY_RING_THICKNESS, false /* typical_tick */);
-    return 2;
-  }
   switch (card->section) {
     case HealthOrbitSectionSteps:
       rings_out[0] = prv_steps_ring(day, CARD_RING_OUTER, CARD_RING_THICKNESS);
@@ -294,6 +283,10 @@ static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, H
       rings_out[0] = prv_workout_ring(health_data_workout_get(health_data));
       return 1;
     case HealthOrbitSectionToday:
+      rings_out[0] = prv_steps_ring(day, TODAY_STEPS_RING_OUTER, TODAY_RING_THICKNESS);
+      rings_out[1] = prv_sleep_ring(day, TODAY_SLEEP_RING_OUTER, TODAY_RING_THICKNESS,
+                                    false /* typical_tick */);
+      return 2;
     case HealthOrbitSectionCount:
       break;
   }
@@ -400,8 +393,7 @@ static void prv_draw_steps(GContext *ctx, GSize display, const HealthOrbitCard *
   const HealthDayData *day = prv_get_day(card, health_data, &today);
   const int32_t steps = day->steps;
   const int32_t typical_day = day->typical_steps;
-  // A day before today has no "by now": it is compared over the whole day
-  const int32_t typical_now = day->days_ago ? day->typical_steps : day->typical_steps_by_now;
+  const int32_t typical_now = day->typical_steps_by_now;
 
   char title[24];
   if (day->days_ago) {
@@ -943,7 +935,7 @@ GColor health_orbit_section_bg_color(HealthOrbitSection section) {
 }
 
 int health_orbit_card_get_num_bubbles(const HealthOrbitCard *card) {
-  return prv_is_day_card(card) ? 0 : HEALTH_ORBIT_CARD_MAX_BUBBLES;
+  return (card->section == HealthOrbitSectionToday) ? 0 : HEALTH_ORBIT_CARD_MAX_BUBBLES;
 }
 
 void health_orbit_card_init(HealthOrbitCard *card, HealthOrbitSection section,
