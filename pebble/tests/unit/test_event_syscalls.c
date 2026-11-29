@@ -17,8 +17,10 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Fakes
 
+static bool s_from_user;
+
 bool arch_syscall_returns_to_user(void *ret_addr) {
-  return true;
+  return s_from_user;
 }
 
 static PebbleEvent s_posted_event;
@@ -72,7 +74,17 @@ struct pbl_msgq *event_kernel_to_kernel_event_queue(void) {
   return nullptr;
 }
 
+static int s_main_subscribes;
+static int s_main_unsubscribes;
+
 void event_service_subscribe_from_main(PebbleSubscriptionEvent *subscription) {
+  pbl_test_assert_eq(subscription->subscribe, true);
+  s_main_subscribes++;
+}
+
+void event_service_unsubscribe_from_main(PebbleSubscriptionEvent *subscription) {
+  pbl_test_assert_eq(subscription->subscribe, false);
+  s_main_unsubscribes++;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -102,11 +114,14 @@ static void prv_unsubscribe(PebbleEventType type) {
 PBL_TEST_SETUP(event_syscalls) {
   stubs_syscall_init();
   stub_pebble_tasks_set_current(PebbleTask_App);
+  s_from_user = true;
   s_posted_event = (PebbleEvent){};
   s_num_posted_events = 0;
   s_text_in_region = true;
   s_plugin_index = 1;
   s_event_service_state = (EventServiceInfo){};
+  s_main_subscribes = 0;
+  s_main_unsubscribes = 0;
 }
 
 PBL_TEST(event_syscalls, subscribe_allowed) {
@@ -226,4 +241,24 @@ PBL_TEST(event_syscalls, post_plugin) {
   prv_post((PebbleEvent){.type = PEBBLE_PLUGIN_SERVICE_EVENT});
   pbl_test_assert_eq(s_num_posted_events, 2);
   pbl_test_assert_eq(s_posted_event.task_mask, prv_all_but(0));
+}
+
+PBL_TEST(event_syscalls, main_subscriptions_are_immediate) {
+  // Main changes its own subscriptions at once both ways: an unsubscription queued behind a
+  // later subscription would drop it.
+  stub_pebble_tasks_set_current(PebbleTask_Main);
+  s_from_user = false;
+  prv_subscribe(PEBBLE_TOUCH_EVENT);
+  prv_unsubscribe(PEBBLE_TOUCH_EVENT);
+  prv_subscribe(PEBBLE_TOUCH_EVENT);
+  pbl_test_assert_eq(s_main_subscribes, 2);
+  pbl_test_assert_eq(s_main_unsubscribes, 1);
+  pbl_test_assert_eq(s_num_posted_events, 0);
+}
+
+PBL_TEST(event_syscalls, app_unsubscribe_is_posted) {
+  prv_unsubscribe(PEBBLE_TICK_EVENT);
+  pbl_test_assert_eq(s_num_posted_events, 1);
+  pbl_test_assert_eq(s_posted_event.subscription.subscribe, false);
+  pbl_test_assert_eq(s_main_unsubscribes, 0);
 }

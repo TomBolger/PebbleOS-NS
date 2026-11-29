@@ -264,5 +264,11 @@ PBL_SYSCALL(void, sys_event_service_client_unsubscribe, (VAL, EventServiceInfo *
       .event_type = handler->type,
     },
   };
-  prv_put_event_from_process(task, &event);
+  if (task == PebbleTask_Main) {
+    // As the subscription is: queued, it could land after Main subscribed again and drop the
+    // new subscription, leaving Main's clients without events while they think they have them
+    event_service_unsubscribe_from_main(&event.subscription);
+  } else {
+    prv_put_event_from_process(task, &event);
+  }
 }
