@@ -24,6 +24,7 @@
 #include <applib/ui/window_stack.h>
 #include <applib/ui/window_stack_private.h>
 #include <clar.h>
+#include <process_state/app_state/app_state.h>
 #include <shell/prefs.h>
 #include <stubs_compiled_with_legacy2_sdk.h>
 
@@ -160,6 +161,10 @@ static Window *s_top_window;
 static Window *s_pushed_window;
 static const WindowTransitionImplementation *s_pop_transition;
 static int s_num_renders;
+
+WindowStack *app_state_get_window_stack(void) {
+  return &s_stack;
+}
 
 Window *window_stack_get_top_window(WindowStack *window_stack) {
   return s_pushed_window ?: s_top_window;
@@ -715,4 +720,51 @@ void test_pill_action_menu__needs_a_window_to_open_over(void) {
   cl_assert(!prv_push_over(nullptr));
   cl_assert(!s_pushed_window);
   cl_assert_equal_i(s_num_did_close, 0);
+}
+
+// As apps open action menus
+/////////////////////
+
+void test_pill_action_menu__apps_get_it_from_the_action_menu_api(void) {
+  s_top_window = &s_window;
+  ActionMenu *action_menu = app_action_menu_open(&s_config);
+  cl_assert(action_menu && action_menu_is_hosted(action_menu));
+  cl_assert(s_pushed_window && (s_pushed_window != &s_window));
+  s_click_window = s_pushed_window;
+  prv_finish_transition();
+  prv_click(BUTTON_ID_BACK);
+  prv_finish_transition();
+  cl_assert_equal_i(s_num_did_close, 1);
+}
+
+void test_pill_action_menu__apps_get_the_action_menu_window_with_nothing_to_open_over(void) {
+  ActionMenu *action_menu = app_action_menu_open(&s_config);
+  cl_assert(action_menu && !action_menu_is_hosted(action_menu));
+  cl_assert(!s_pushed_window);
+  // The ActionMenu window ends as it unloads
+  Window *window = (Window *)action_menu;
+  window->window_handlers.unload(window);
+  cl_assert_equal_i(s_num_did_close, 1);
+}
+
+void test_pill_action_menu__apps_can_nest_levels_deeply(void) {
+  // A chain of eight levels, each the only item of the one above
+  ActionMenuLevel *levels[8];
+  for (int i = 0; i < 8; i++) {
+    levels[i] = prv_create_level(1);
+    if (i > 0) {
+      levels[i - 1]->items[0] = (ActionMenuItem){.label = "More", .next_level = levels[i]};
+      levels[i]->parent_level = levels[i - 1];
+    }
+  }
+  levels[7]->items[0] = (ActionMenuItem){.label = "Action", .perform_action = prv_perform};
+  s_config.root_level = levels[0];
+  cl_assert(prv_open());
+  for (int i = 0; i < 8; i++) {
+    prv_click(BUTTON_ID_SELECT);
+  }
+  cl_assert(s_performed == &levels[7]->items[0]);
+  for (int i = 0; i < 8; i++) {
+    free(levels[i]);
+  }
 }
