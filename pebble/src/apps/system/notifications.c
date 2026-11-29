@@ -710,40 +710,81 @@ static int16_t prv_banner_cap_height(int16_t height) {
   return PBL_MIN(cap, height);
 }
 
-static void prv_draw_banner(GContext *ctx, int16_t height) {
-  height = prv_banner_cap_height(height);
-  const int16_t radius = BANNER_CIRCLE_RADIUS;
-  const int16_t middle = PBL_DISPLAY_WIDTH / 2;
-  const int16_t center_y = notifications_banner_center_y(height, radius);
-  graphics_context_set_fill_color(ctx, DEFAULT_NOTIFICATION_COLOR);
-  graphics_fill_oval(ctx, GRect(middle - radius, center_y - radius, 2 * radius, 2 * radius),
-                     GOvalScaleModeFitCircle);
-
-  // As in the launcher, the content sits a little below the cap's middle, where it is wider
-  const int16_t content_y = (height / 2) + 3;
-  GSize bell_size = GSizeZero;
-  if (s_data->bell) {
-    bell_size = gbitmap_get_bounds(s_data->bell).size;
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(
-        ctx, s_data->bell,
-        &GRect(middle - bell_size.w / 2, content_y - (bell_size.h / 2), bell_size.w, bell_size.h));
-  }
+//! The count beside the bell: how many notifications there are
+static void prv_banner_count(char *text, size_t size) {
   const unsigned int count = notification_shade_count(&s_data->shade);
   if (count > 0) {
-    char text[6];
-    snprintf(text, sizeof(text), "%u", count);
-    const int16_t font_height = notification_style_scaled_points(14);
-    graphics_context_set_text_color(ctx, GColorWhite);
-    graphics_draw_text(
-        ctx, text, notification_style_scaled_font(14, true),
-        GRect(middle + bell_size.w / 2 + 6, content_y - (font_height / 2) - 3, 36, font_height + 4),
-        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+    snprintf(text, size, "%u", count);
+  } else {
+    text[0] = '\0';
   }
 }
 
+//! The bell and, beside it, the count, at rest: as in the launcher, a little below the cap's
+//! middle, where it is wider, with the bell in the middle of the display
+typedef struct {
+  GRect bell;
+  GRect count;
+} BannerContent;
+
+static BannerContent prv_banner_content(int16_t cap_h) {
+  const GSize bell_size = s_data->bell ? gbitmap_get_bounds(s_data->bell).size : GSizeZero;
+  const int16_t middle_x = PBL_DISPLAY_WIDTH / 2;
+  const int16_t middle_y = (cap_h / 2) + 3;
+  const int16_t font_height = notification_style_scaled_points(14);
+  return (BannerContent){
+    .bell =
+        GRect(middle_x - bell_size.w / 2, middle_y - (bell_size.h / 2), bell_size.w, bell_size.h),
+    .count = GRect(middle_x + bell_size.w / 2 + 6, middle_y - (font_height / 2) - 3, 36,
+                   font_height + 4),
+  };
+}
+
+//! Around everything the content draws
+static GRect prv_banner_content_box(GContext *ctx, const BannerContent *content,
+                                    const char *count) {
+  if (!count[0]) {
+    return content->bell;
+  }
+  GRect count_ink = content->count;
+  count_ink.size.w = graphics_text_layout_get_max_used_size(
+                         ctx, count, notification_style_scaled_font(14, true), content->count,
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr)
+                         .w;
+  return grect_union(&content->bell, &count_ink);
+}
+
+//! The bell and, beside it, the count, moved \a by from where they rest
+static void prv_draw_banner_content(GContext *ctx, BannerContent content, const char *count,
+                                    GPoint by) {
+  if (s_data->bell) {
+    gpoint_add_eq(&content.bell.origin, by);
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, s_data->bell, &content.bell);
+  }
+  if (count[0]) {
+    gpoint_add_eq(&content.count.origin, by);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, count, notification_style_scaled_font(14, true), content.count,
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
+  }
+}
+
+//! The banner on its own, at rest, while there is no list to carry it
 static void prv_draw_empty_banner(Layer *layer, GContext *ctx) {
-  prv_draw_banner(ctx, layer->bounds.size.h);
+  const int16_t cap_h = prv_banner_cap_height(layer->bounds.size.h);
+  char count[6];
+  prv_banner_count(count, sizeof(count));
+  const BannerContent content = prv_banner_content(cap_h);
+  MenuRoundBanner banner;
+  if (!menu_round_banner(GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT), BANNER_CIRCLE_RADIUS,
+                         0 /* top */, cap_h, prv_banner_content_box(ctx, &content, count),
+                         0 /* drop */, &banner)) {
+    return;
+  }
+  graphics_context_set_fill_color(ctx, DEFAULT_NOTIFICATION_COLOR);
+  graphics_fill_circle(ctx, banner.center, BANNER_CIRCLE_RADIUS);
+  prv_draw_banner_content(ctx, content, count, GPointZero);
 }
 #endif
 
@@ -1030,9 +1071,18 @@ static int16_t prv_get_header_height(MenuLayer *menu_layer, uint16_t section_ind
   return prv_round_space_above(context);
 }
 
+//! The banner, which turns round the bezel with the list as it wraps around
 static void prv_draw_header(GContext *ctx, const Layer *cell_layer, uint16_t section_index,
                             void *context) {
-  prv_draw_banner(ctx, cell_layer->bounds.size.h);
+  const int16_t cap_h = prv_banner_cap_height(cell_layer->bounds.size.h);
+  char count[6];
+  prv_banner_count(count, sizeof(count));
+  const BannerContent content = prv_banner_content(cap_h);
+  const GRect rest = prv_banner_content_box(ctx, &content, count);
+  GRect box = rest;
+  if (menu_layer_draw_round_banner(ctx, cell_layer, cap_h, DEFAULT_NOTIFICATION_COLOR, &box)) {
+    prv_draw_banner_content(ctx, content, count, gpoint_sub(box.origin, rest.origin));
+  }
 }
 #endif
 
@@ -1209,6 +1259,7 @@ static void prv_window_load(Window *window) {
   // Slide like a rectangular list instead of jumping a row per press.
   menu_layer_set_center_focused(menu_layer, false);
   menu_layer_pad_bottom_enable(menu_layer, false);
+  menu_layer_set_round_banner(menu_layer, true);
 #endif
 
   menu_layer_set_click_config_onto_window(menu_layer, window);
