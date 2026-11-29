@@ -1090,10 +1090,10 @@ PBL_TEST(health_orbit_view, walks_are_found_as_the_activity_algorithm_detects_th
   HealthSpans walks;
   // 9 minutes of walking is no walk, 10 is
   prv_set_minutes(minutes, 20, 29, 100);
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 900, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 900, false /* day_over */, &walks);
   pbl_test_assert_eq(walks.count, 0);
   prv_set_minutes(minutes, 20, 30, 100);
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 1000, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 1000, false /* day_over */, &walks);
   prv_check_spans(&walks, (const uint16_t[][2]){{0, 1000}}, 1);
 
   // Slow minutes, under 40 steps, are not walking but count toward the steps before and after
@@ -1110,18 +1110,27 @@ PBL_TEST(health_orbit_view, walks_are_found_as_the_activity_algorithm_detects_th
   const int32_t total =
       20 * 39 + 20 * 40 + 7 * 10 + 13 * 130 + 8 * 10 + 12 * 120 + 15 * 160 + 94 * 10 + 11 * 50;
   pbl_test_assert_eq(total, 8750);
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total, false /* day_over */, &walks);
   prv_check_spans(&walks, (const uint16_t[][2]){{780, 3340}, {3420, 7260}, {8200, 8750}}, 3);
 
   // The minutes' steps are scaled to the day's, which counts them all
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total / 2, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total / 2, false /* day_over */, &walks);
   prv_check_spans(&walks, (const uint16_t[][2]){{390, 1670}, {1710, 3630}, {4100, 4375}}, 3);
 
+  // Short of the day's, the minutes lack today's last steps, yet to be stored, or the first steps
+  // of a day that is over, which the watch no longer has
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total + 1000, false /* day_over */,
+                         &walks);
+  prv_check_spans(&walks, (const uint16_t[][2]){{780, 3340}, {3420, 7260}, {8200, 8750}}, 3);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), total + 1000, true /* day_over */,
+                         &walks);
+  prv_check_spans(&walks, (const uint16_t[][2]){{1780, 4340}, {4420, 8260}, {9200, 9750}}, 3);
+
   // Without steps, or minutes, there are none
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 0, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 0, false /* day_over */, &walks);
   pbl_test_assert_eq(walks.count, 0);
   memset(minutes, 0, sizeof(minutes));
-  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 1000, &walks);
+  health_data_find_walks(minutes, PBL_ARRAY_SIZE(minutes), 1000, false /* day_over */, &walks);
   pbl_test_assert_eq(walks.count, 0);
 }
 
