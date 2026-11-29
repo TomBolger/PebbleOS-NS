@@ -602,6 +602,197 @@ static void prv_log_activities(time_t now_utc) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Deep sleep of the nights
+
+//! Deep sleep stretches less than this many minutes of sleep apart are one, as the Health app
+//! merges restful sessions
+#define DEEP_SLEEP_MERGE_MIN 5
+
+static bool prv_is_sleep_container(ActivitySessionType type) {
+  return (type == ActivitySessionType_Sleep) || (type == ActivitySessionType_Nap);
+}
+
+static bool prv_is_restful(ActivitySessionType type) {
+  return (type == ActivitySessionType_RestfulSleep) || (type == ActivitySessionType_RestfulNap);
+}
+
+//! Day index of the night a sleep session is of: one ending by ACTIVITY_LAST_SLEEP_MINUTE_OF_DAY
+//! is the day's, as for the sleep metrics
+static uint16_t prv_night_day(const ActivitySession *session) {
+  const time_t end_utc = session->start_utc + session->length_min * PBL_SEC_PER_MIN;
+  const int after_last_sleep_sec =
+      (PBL_MIN_PER_DAY - ACTIVITY_LAST_SLEEP_MINUTE_OF_DAY) * PBL_SEC_PER_MIN;
+  return time_util_get_day(end_utc + after_last_sleep_sec - 1);
+}
+
+//! Minutes of a night's sleep before \a utc
+static int32_t prv_minutes_slept_by(uint16_t night, time_t utc) {
+  ActivityState *state = activity_private_state();
+  int32_t seconds = 0;
+  for (uint16_t i = 0; i < state->activity_sessions_count; i++) {
+    const ActivitySession *session = &state->activity_sessions[i];
+    if (prv_is_sleep_container(session->type) && prv_night_day(session) == night) {
+      seconds += PBL_CLAMP(utc - session->start_utc, 0, session->length_min * PBL_SEC_PER_MIN);
+    }
+  }
+  return seconds / PBL_SEC_PER_MIN;
+}
+
+//! Adds a stretch in order, taking in those it overlaps or nearly touches, and merges the two
+//! closest if there are then too many
+static void prv_add_deep_span(ActivitySleepDeepSpans *spans, int32_t from, int32_t to) {
+  from = PBL_CLAMP(from, 0, UINT16_MAX);
+  to = PBL_CLAMP(to, from, UINT16_MAX);
+  if (to <= from) {
+    return;
+  }
+  int32_t froms[ACTIVITY_SLEEP_DEEP_SPANS_MAX + 1];
+  int32_t tos[ACTIVITY_SLEEP_DEEP_SPANS_MAX + 1];
+  int count = 0;
+  bool placed = false;
+  for (int i = 0; i < ACTIVITY_SLEEP_DEEP_SPANS_MAX && spans->spans[i].length_min; i++) {
+    const int32_t other_from = spans->spans[i].start_min;
+    const int32_t other_to = other_from + spans->spans[i].length_min;
+    if (other_to + DEEP_SLEEP_MERGE_MIN <= from) {
+      froms[count] = other_from;
+      tos[count++] = other_to;
+    } else if (other_from >= to + DEEP_SLEEP_MERGE_MIN) {
+      if (!placed) {
+        froms[count] = from;
+        tos[count++] = to;
+        placed = true;
+      }
+      froms[count] = other_from;
+      tos[count++] = other_to;
+    } else {
+      from = PBL_MIN(from, other_from);
+      to = PBL_MAX(to, other_to);
+    }
+  }
+  if (!placed) {
+    froms[count] = from;
+    tos[count++] = to;
+  }
+  if (count > ACTIVITY_SLEEP_DEEP_SPANS_MAX) {
+    int closest = 0;
+    for (int i = 1; i < count - 1; i++) {
+      if (froms[i + 1] - tos[i] < froms[closest + 1] - tos[closest]) {
+        closest = i;
+      }
+    }
+    tos[closest] = tos[closest + 1];
+    for (int i = closest + 1; i < count - 1; i++) {
+      froms[i] = froms[i + 1];
+      tos[i] = tos[i + 1];
+    }
+    count--;
+  }
+  *spans = (ActivitySleepDeepSpans){};
+  for (int i = 0; i < count; i++) {
+    spans->spans[i] = (ActivitySleepDeepSpan){froms[i], tos[i] - froms[i]};
+  }
+}
+
+//! Finds a night's deep sleep in the sessions, in minutes of its sleep
+static void prv_get_night_deep_spans(uint16_t night, ActivitySleepDeepSpans *spans_out) {
+  ActivityState *state = activity_private_state();
+  *spans_out = (ActivitySleepDeepSpans){};
+  for (uint16_t i = 0; i < state->activity_sessions_count; i++) {
+    const ActivitySession *session = &state->activity_sessions[i];
+    if (prv_is_restful(session->type) && prv_night_day(session) == night) {
+      const time_t end_utc = session->start_utc + session->length_min * PBL_SEC_PER_MIN;
+      prv_add_deep_span(spans_out, prv_minutes_slept_by(night, session->start_utc),
+                        prv_minutes_slept_by(night, end_utc));
+    }
+  }
+}
+
+static ActivitySettingsKey prv_night_key(uint16_t night) {
+  return ActivitySettingsKeySleepDeepSpansFirst + (night % ACTIVITY_HISTORY_DAYS);
+}
+
+//! Reads the kept deep sleep of a night, false if none is kept
+static bool prv_read_night(struct pbl_settings_file *file, uint16_t night,
+                           ActivitySleepDeepSpans *spans_out) {
+  const ActivitySettingsKey key = prv_night_key(night);
+  ActivitySettingsSleepDeepSpans record;
+  if (pbl_settings_get_len(file, &key, sizeof(key)) != sizeof(record) ||
+      pbl_settings_get(file, &key, sizeof(key), &record, sizeof(record)) < 0 ||
+      record.day != night) {
+    return false;
+  }
+  *spans_out = record.spans;
+  return true;
+}
+
+void activity_sessions_prv_store_past_nights(struct pbl_settings_file *file, time_t utc_now) {
+  ActivityState *state = activity_private_state();
+  const uint16_t today = time_util_get_day(utc_now);
+  for (uint16_t i = 0; i < state->activity_sessions_count; i++) {
+    const ActivitySession *session = &state->activity_sessions[i];
+    if (!prv_is_sleep_container(session->type)) {
+      continue;
+    }
+    const uint16_t night = prv_night_day(session);
+    if (night >= today || today - night >= ACTIVITY_HISTORY_DAYS) {
+      continue;
+    }
+    // Each night once, at its first sleep session
+    bool seen = false;
+    for (uint16_t j = 0; j < i && !seen; j++) {
+      seen = prv_is_sleep_container(state->activity_sessions[j].type) &&
+             prv_night_day(&state->activity_sessions[j]) == night;
+    }
+    if (seen) {
+      continue;
+    }
+    ActivitySettingsSleepDeepSpans record = {.day = night};
+    prv_get_night_deep_spans(night, &record.spans);
+    ActivitySleepDeepSpans kept;
+    if (prv_read_night(file, night, &kept) ? !memcmp(&kept, &record.spans, sizeof(kept))
+                                           : !record.spans.spans[0].length_min) {
+      continue;
+    }
+    const ActivitySettingsKey key = prv_night_key(night);
+    if (pbl_settings_set(file, &key, sizeof(key), &record, sizeof(record)) < 0) {
+      PBL_LOG_ERR("Error saving a night's deep sleep");
+    }
+  }
+}
+
+bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans *history) {
+  if (!activity_is_initialized() || (history_len && !history)) {
+    return false;
+  }
+  history_len = PBL_MIN(history_len, ACTIVITY_HISTORY_DAYS);
+  if (history_len == 0) {
+    return true;
+  }
+  memset(history, 0, history_len * sizeof(*history));
+
+  ActivityState *state = activity_private_state();
+  bool success = true;
+  pbl_mutex_lock(&state->mutex, PBL_FOREVER);
+  {
+    const uint16_t today = time_util_get_day(pbl_realtime());
+    prv_get_night_deep_spans(today, &history[0]);
+    if (history_len > 1) {
+      struct pbl_settings_file *file = activity_private_settings_open();
+      if (file) {
+        for (uint32_t i = 1; i < history_len; i++) {
+          prv_read_night(file, today - i, &history[i]);
+        }
+        activity_private_settings_close(file);
+      } else {
+        success = false;
+      }
+    }
+  }
+  pbl_mutex_unlock(&state->mutex);
+  return success;
+}
+
+// ------------------------------------------------------------------------------------------------
 // Load in the stored activities from our settings file
 void activity_sessions_prv_init(struct pbl_settings_file *file, time_t utc_now) {
   ActivityState *state = activity_private_state();
@@ -650,6 +841,9 @@ void activity_sessions_prv_init(struct pbl_settings_file *file, time_t utc_now) 
     }
     state->activity_sessions_count++;
   }
+
+  // Keep the deep sleep of the nights the watch was off at the end of, before their sessions go
+  activity_sessions_prv_store_past_nights(file, utc_now);
 
   // Remove any activities that don't belong to "today" or that are ongoing
   activity_sessions_prv_remove_out_of_range_activity_sessions(utc_now, true /*remove_ongoing*/);

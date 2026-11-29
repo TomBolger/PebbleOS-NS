@@ -912,6 +912,39 @@ bool activity_get_metric_monthly_avg(ActivityMetric metric, int32_t *value_out);
  */
 bool activity_get_sessions(uint32_t *session_entries, ActivitySession *sessions);
 
+/** @brief Most stretches of deep sleep kept of a night, the two closest merged past it. */
+#define ACTIVITY_SLEEP_DEEP_SPANS_MAX 6
+
+/** @brief A stretch of a night's deep sleep, in minutes of the night's sleep. */
+typedef struct {
+  /** Minutes of the night's sleep before it began, awake time between sleep sessions not counted.
+   */
+  uint16_t start_min;
+  /** Length, in minutes, 0 past the night's last stretch. */
+  uint16_t length_min;
+} ActivitySleepDeepSpan;
+
+/** @brief The stretches of deep sleep of a night, in the order they came. */
+typedef struct {
+  /** Stretches, 0 long past the last. */
+  ActivitySleepDeepSpan spans[ACTIVITY_SLEEP_DEEP_SPANS_MAX];
+} ActivitySleepDeepSpans;
+
+/**
+ * @brief Get when the deep sleep of the night ending today and of those before it came.
+ *
+ * Nights are those of @ref ActivityMetricSleepTotalSeconds: a night's sleep and deep sleep
+ * sessions end by 9pm of its day. Last night's are found in today's sessions; those of the nights
+ * before it were kept as their sessions were pruned. Nights with no deep sleep, or none kept, have
+ * none.
+ *
+ * @param history_len Number of entries in @p history. At most @ref ACTIVITY_HISTORY_DAYS are
+ * used.
+ * @param[out] history Nights: last night at index 0, the night before at index 1, etc.
+ * @return true on success, false on failure.
+ */
+bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans *history);
+
 /**
  * @brief Get historical minute data.
  *
