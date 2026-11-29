@@ -463,6 +463,7 @@ pebble_unit_test(test_touch
   SOURCES
     pebble/src/services/touch/touch.c
     pebble/tests/unit/support/fakes/fake_events.c
+    tests/unit/support/fakes/fake_rtc.c
 )
 
 pebble_unit_test(test_touch_session

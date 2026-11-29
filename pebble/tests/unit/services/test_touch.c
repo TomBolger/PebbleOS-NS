@@ -6,8 +6,10 @@
 
 #include <pbl/drivers/input/touch.h>
 #include <pbl/kernel/malloc.h>
+#include <pbl/kernel/types.h>
 
 #include <fake_events.h>
+#include <fake_rtc.h>
 #include <pbl_test.h>
 #include <pebble/applib/platform.h>
 #include <pebble/core/event_loop.h>
@@ -81,8 +83,16 @@ int pbl_touch_disable(const struct pbl_touch *touch) {
 }
 
 // setup and teardown
+extern uint32_t s_events_in_flight;
+extern uint32_t s_events_delivered;
+extern uint32_t s_event_latency_max_ms;
+
 PBL_TEST_SETUP(touch) {
   fake_event_init();
+  fake_rtc_init(1000, 0);
+  s_events_in_flight = 0;
+  s_events_delivered = 0;
+  s_event_latency_max_ms = 0;
   s_add_subscriber_cb = nullptr;
   s_remove_subscriber_cb = nullptr;
   s_touch_sensor_enable_count = 0;
@@ -621,4 +631,21 @@ PBL_TEST(touch, event_abi_unchanged) {
   pbl_test_assert_eq(offsetof(TouchEvent, x), 2);
   pbl_test_assert_eq(offsetof(TouchEvent, y), 4);
   pbl_test_assert(sizeof(TouchEvent) <= 9);
+}
+
+PBL_TEST(touch, delivery_times_the_wait_for_main) {
+  touch_handle_update(TouchState_FingerDown, 10, 10);
+  touch_handle_update(TouchState_FingerUp, 10, 10);
+  pbl_test_assert_eq(s_events_in_flight, 2);
+
+  fake_rtc_increment_ticks(pbl_ms_to_ticks(500));
+  touch_event_delivered();
+  touch_event_delivered();
+  pbl_test_assert_eq(s_events_in_flight, 0);
+  pbl_test_assert_eq(s_events_delivered, 2);
+  pbl_test_assert(s_event_latency_max_ms >= 499);
+
+  // A delivery with nothing in flight (an event put before the counters started) is ignored
+  touch_event_delivered();
+  pbl_test_assert_eq(s_events_delivered, 2);
 }
