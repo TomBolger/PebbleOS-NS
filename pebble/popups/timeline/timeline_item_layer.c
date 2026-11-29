@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include <pbl/i18n/i18n.h>
 #include <pbl/kernel/assert.h>
 #include <pbl/services/timeline/layout_layer.h>
 #include <pbl/services/timeline/timeline_actions.h>
@@ -14,6 +15,7 @@
 #include <pbl/util/testing.h>
 
 #include <applib/graphics/graphics.h>
+#include <applib/ui/action_menu_hierarchy.h>
 #include <applib/ui/action_menu_window.h>
 #include <applib/ui/window.h>
 #include <applib/ui/window_manager.h>
@@ -41,6 +43,9 @@ static bool prv_open_round_actions(TimelineItemLayer *item_layer, ActionMenuConf
   Window *window = layer_get_window(&item_layer->layer);
   TimelineLayout *layout = item_layer->timeline_layout;
   if (!window || !layout || s_round_actions_item_layer) {
+    // Nothing took the hierarchy
+    action_menu_hierarchy_destroy(config->root_level, nullptr, nullptr);
+    pbl_i18n_free_all(config->root_level);
     return false;
   }
   PillActionMenuBanner banner = {
