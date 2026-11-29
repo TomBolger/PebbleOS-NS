@@ -9,6 +9,8 @@
 #include "orbit_week.h"
 #include "orbit_workout.h"
 
+#include <string.h>
+
 #include <pbl/i18n/i18n.h>
 #include <pbl/services/activity/workout_service.h>
 #include <pbl/services/timeline/health_layout.h>
@@ -1750,6 +1752,7 @@ static void prv_workout_tick(void *context) {
     prv_schedule_workout_tick(view);
     return;
   }
+  const HealthWorkoutData last = *health_data_workout_get(view->health_data);
   health_data_update_workout(view->health_data);
   const HealthWorkoutData *workout = health_data_workout_get(view->health_data);
   const HealthOrbitWorkoutStatus status = view->workout.status;
@@ -1767,7 +1770,10 @@ static void prv_workout_tick(void *context) {
       prv_roll_status(view, HealthOrbitWorkoutStatusComplete);
     }
   }
-  layer_mark_dirty(&view->layer);
+  // Redrawn as the workout changes, each second while one goes on
+  if (memcmp(&last, workout, sizeof(last)) != 0) {
+    layer_mark_dirty(&view->layer);
+  }
   prv_schedule_workout_tick(view);
 }
 

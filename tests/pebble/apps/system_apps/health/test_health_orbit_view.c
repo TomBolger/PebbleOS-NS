@@ -1896,14 +1896,21 @@ void test_health_orbit_view__workout_app_opens_the_workout_section(void) {
 void test_health_orbit_view__workout_card_follows_the_workout_every_second(void) {
   prv_render_workout();
   cl_assert_equal_i(health_data_workout_get(&s_data)->state, HealthWorkoutStateNone);
+  // With none going on, it is not redrawn each second
+  s_view->window.is_render_scheduled = false;
+  prv_workout_tick(s_view);
+  cl_assert(!s_view->window.is_render_scheduled);
   // Started elsewhere: the next tick shows it, then its time as it goes on
   prv_set_run();
   prv_workout_tick(s_view);
   cl_assert_equal_i(health_data_workout_get(&s_data)->state, HealthWorkoutStateRunning);
+  cl_assert(s_view->window.is_render_scheduled);
+  s_view->window.is_render_scheduled = false;
   s_workout.metrics.duration_s++;
   prv_workout_tick(s_view);
   cl_assert_equal_i(health_data_workout_get(&s_data)->duration_s, 23 * PBL_SEC_PER_MIN + 46);
   cl_assert(!health_data_workout_get(&s_data)->auto_detected);
+  cl_assert(s_view->window.is_render_scheduled);
 }
 
 void test_health_orbit_view__workout_ends_while_running(void) {
