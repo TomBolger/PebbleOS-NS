@@ -28,6 +28,11 @@ struct pbl_cst816_state {
   const struct pbl_cst816 *cst;
   struct pbl_work work;
   uint64_t last_irq_ticks;
+  uint64_t isr_ticks;
+  uint64_t isr_deepest_idle_us;
+  uint32_t gap_ms;
+  uint32_t gap_deepest_idle_ms;
+  uint64_t gap_logged_ticks;
   bool enabled;
   bool palm_down;
   bool palm_click_pending;
