@@ -1204,6 +1204,13 @@ static ActionMenuLevel *prv_create_postpone_level(TimelineItemAction *action,
   return postpone_level;
 }
 
+//! Remove, for pins the phone gives no way to remove. It has no phone action id, so the pin is
+//! removed on the watch (see timeline_invoke_action). Its label is translated with each menu.
+static TimelineItemAction s_watch_remove_action = {
+  .id = TIMELINE_INVALID_ACTION_ID,
+  .type = TimelineItemActionTypeRemove,
+};
+
 //! What the phone names the action that mutes the channel of the notification it is on, the
 //! channel's name following it
 #define MUTE_CHANNEL_TITLE "Mute Channel "
@@ -1211,6 +1218,9 @@ static ActionMenuLevel *prv_create_postpone_level(TimelineItemAction *action,
 //! The label of \a action in an action menu, its strings owned by \a i18n_owner
 PBL_T_STATIC const char *prv_action_label(const TimelineItemAction *action,
                                           const void *i18n_owner) {
+  if (action == &s_watch_remove_action) {
+    return pbl_i18n_get("Remove", i18n_owner);
+  }
   const char *title = attribute_get_string(&action->attr_list, AttributeIdTitle, "[Action]");
   // The channel's name, the app's as often as not, doesn't fit, and it is the notification's own
   if ((action->type == TimelineItemActionTypeGeneric) &&
@@ -1331,26 +1341,6 @@ ActionMenu *timeline_actions_push_response_menu(TimelineItem *item,
 // ------------------------------------------------------------------------------------------------
 // Item action menus
 
-//! Remove, for pins the phone gives no way to remove. It has no phone action id, so the pin is
-//! removed on the watch (see timeline_invoke_action).
-static TimelineItemAction *prv_watch_remove_action(void) {
-  static Attribute s_title;
-  static TimelineItemAction s_action;
-  if (!s_title.cstring) {
-    // This i18n'd string is leaked, but only ever allocated once
-    s_title = (Attribute){
-      .id = AttributeIdTitle,
-      .cstring = (char *)pbl_i18n_get("Remove", &s_title),
-    };
-    s_action = (TimelineItemAction){
-      .id = TIMELINE_INVALID_ACTION_ID,
-      .type = TimelineItemActionTypeRemove,
-      .attr_list = {.num_attributes = 1, .attributes = &s_title},
-    };
-  }
-  return &s_action;
-}
-
 static bool prv_has_remove_action(const TimelineItem *item) {
   return timeline_item_find_action_by_type(item, TimelineItemActionTypeRemove) ||
          timeline_item_find_action_by_type(item, TimelineItemActionTypeRemoteRemove);
@@ -1363,7 +1353,7 @@ static TimelineItemAction *prv_watch_action(const TimelineItem *item) {
     return nullptr;
   }
   if (item->header.layout == LayoutIdCalendar || item->action_group.num_actions == 0) {
-    return prv_watch_remove_action();
+    return &s_watch_remove_action;
   }
   return nullptr;
 }
