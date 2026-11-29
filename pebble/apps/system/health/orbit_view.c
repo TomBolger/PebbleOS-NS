@@ -90,7 +90,8 @@ struct HealthOrbitView {
   bool leaving_shown;
   //! Section whose colors the background has
   HealthOrbitSection color_section;
-  //! Section whose color the sidebar had, as the section's color sweeps in over it
+  //! Section whose color the sidebar had as the orbit started turning, as the section's color
+  //! sweeps in over it
   HealthOrbitSection sidebar_from;
   //! When in the transition the background takes the new colors, the new card's rings their tracks
   //! from the leaving card's, and whether they have
@@ -115,8 +116,8 @@ struct HealthOrbitView {
   //! Radius of the bubbles of the sections away from the notch
   int16_t neighbour_radius;
 
-  //! Whether the overview of a day shows, chosen on the orbit of days in place of the sections, or
-  //! is coming in
+  //! Whether a day's card shows, chosen on the orbit of days in place of the sections, or is
+  //! coming in
   bool days;
   //! Day shown, how many days before today, or coming in
   int16_t day;
@@ -184,19 +185,15 @@ static void prv_init_section_card(HealthOrbitView *view, HealthOrbitCard *card,
   card->run_icon = view->run_icon;
 }
 
-//! Section whose colors show: the days have Today's, as their card is laid out as it
-static HealthOrbitSection prv_color_section(const HealthOrbitView *view) {
-  return view->days ? HealthOrbitSectionToday : view->section;
-}
-
 //! Whether the days were opened from the section's week, to go back to
 static bool prv_days_from_week(const HealthOrbitView *view) {
   return view->days && health_orbit_week_has_section(view->section);
 }
 
-//! The card of the day: today's is the Today card, a day before it its overview of the day read
+//! The card of the day: the section's, today's as it is at rest, a day before it filled with the
+//! day read
 static void prv_init_day_card(HealthOrbitView *view, HealthOrbitCard *card) {
-  health_orbit_card_init(card, HealthOrbitSectionToday,
+  health_orbit_card_init(card, view->section,
                          (view->day > 0) ? &view->day_data[view->day_slot] : nullptr);
 }
 
@@ -779,14 +776,14 @@ static void prv_draw_day_bubble(GContext *ctx, HealthOrbitView *view, int day, G
                                 int16_t radius, bool selected) {
   graphics_context_set_fill_color(ctx, selected ? GColorWhite : GColorBlack);
   graphics_fill_circle(ctx, center, radius);
-  const GColor color = health_orbit_section_color(HealthOrbitSectionToday);
+  const GColor color = health_orbit_section_color(view->section);
   if (day == 0) {
     graphics_context_set_fill_color(ctx, color);
     graphics_fill_circle(ctx, center, radius / 3);
     return;
   }
   struct pbl_tm local_tm;
-  health_orbit_day_time(day, &local_tm);
+  health_orbit_section_day_time(view->section, day, &local_tm);
   // A shrinking bubble shrinks its letters' view with it
   const GDrawState state =
       health_orbit_clip(ctx, GRect(center.x - radius, center.y - radius, 2 * radius, 2 * radius));
@@ -894,8 +891,7 @@ static void prv_draw_cards(GContext *ctx, HealthOrbitView *view) {
 }
 
 //! The sidebar's colors as the orbit turns: the section's sweeping in from the side its bubble
-//! comes in from as the orbit turns, all of it by the time the bubble is at the notch; the days
-//! have Today's
+//! comes in from as the orbit turns, all of it by the time the bubble is at the notch
 static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) {
   const int32_t travel = PBL_ABS(view->orbit_target - view->orbit_from);
   const int32_t at = *view->orbit_motion;
@@ -906,7 +902,7 @@ static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) 
                                            0, ANIMATION_NORMALIZED_MAX)
                                : ANIMATION_NORMALIZED_MAX;
   // Once it has swept all of the sidebar, the sidebar is in the section's color
-  const GColor to = health_orbit_section_color(prv_color_section(view));
+  const GColor to = health_orbit_section_color(view->section);
   if (progress == ANIMATION_NORMALIZED_MAX) {
     return (SidebarSweep){.from = to, .to = to};
   }
@@ -1169,7 +1165,7 @@ static bool prv_buttons_shown(const HealthOrbitView *view) {
 static void prv_rest(HealthOrbitView *view) {
   view->animation = nullptr;
   view->leaving_shown = false;
-  view->color_section = prv_color_section(view);
+  view->color_section = view->section;
   view->sidebar_from = view->color_section;
   view->color_swap_ms = COLOR_SWAP_MS;
   view->colors_swapped = true;
@@ -1212,7 +1208,7 @@ static void prv_frame_update(Animation *animation, AnimationProgress progress) {
   const uint32_t elapsed = (int64_t)progress * animation_get_duration(animation, false, false) /
                            ANIMATION_NORMALIZED_MAX;
   if (elapsed >= view->color_swap_ms) {
-    view->color_section = prv_color_section(view);
+    view->color_section = view->section;
     view->colors_swapped = true;
   }
   layer_mark_dirty(&view->layer);
@@ -1288,10 +1284,11 @@ static void prv_add_card_slide(HealthOrbitView *view, Transition *transition,
 
 //! Turns \a motion, the sections', the days' or the swap between them, to \a target after \a delay
 //! as the timeline scrolls, the colors of the section now showing sweeping in over the sidebar with
-//! it from the side its bubble comes in from, from \a from_color's
+//! it from the side its bubble comes in from, over the colors it has as it starts: none if they
+//! are the same section's
 static void prv_add_orbit_turn(HealthOrbitView *view, Transition *transition, int16_t *motion,
-                               int16_t target, uint32_t delay, HealthOrbitSection from_color) {
-  view->sidebar_from = from_color;
+                               int16_t target, uint32_t delay) {
+  view->sidebar_from = view->color_section;
   view->orbit_motion = motion;
   view->orbit_from = *motion;
   view->orbit_target = target;
@@ -1307,7 +1304,6 @@ static void prv_add_orbit_turn(HealthOrbitView *view, Transition *transition, in
 static void prv_animate_section(HealthOrbitView *view, HealthOrbitSection section, bool down) {
   prv_finish(view);
   Transition transition = {};
-  const HealthOrbitSection from_color = view->section;
   view->section = section;
   if (section == HealthOrbitSectionWorkout) {
     // Its card shows the workout going on from its first frame
@@ -1324,7 +1320,7 @@ static void prv_animate_section(HealthOrbitView *view, HealthOrbitSection sectio
   } else if (!down && target > view->orbit_offset) {
     target -= HEALTH_ORBIT_LENGTH;
   }
-  prv_add_orbit_turn(view, &transition, &view->orbit_offset, target, 0, from_color);
+  prv_add_orbit_turn(view, &transition, &view->orbit_offset, target, 0);
   prv_play(view, &transition);
 }
 
@@ -1347,8 +1343,7 @@ static void prv_animate_day(HealthOrbitView *view, int day, bool down) {
   HealthOrbitCard card;
   prv_init_day_card(view, &card);
   prv_add_card_slide(view, &transition, &card, down);
-  prv_add_orbit_turn(view, &transition, &view->day_offset, day * HEALTH_ORBIT_STEP, 0,
-                     HealthOrbitSectionToday);
+  prv_add_orbit_turn(view, &transition, &view->day_offset, day * HEALTH_ORBIT_STEP, 0);
   prv_play(view, &transition);
 }
 
@@ -1362,7 +1357,7 @@ static void prv_animate_days_in(HealthOrbitView *view) {
   prv_load_day(view, 0);
   prv_init_day_card(view, &view->card);
   view->day_offset = 0;
-  prv_add_orbit_turn(view, &transition, &view->swap, prv_swap(view), 0, view->color_section);
+  prv_add_orbit_turn(view, &transition, &view->swap, prv_swap(view), 0);
   prv_play(view, &transition);
 }
 
@@ -1380,7 +1375,7 @@ static void prv_animate_days_out_to_today(HealthOrbitView *view) {
   } else {
     prv_init_section_card(view, &view->card, view->section);
   }
-  prv_add_orbit_turn(view, &transition, &view->swap, 0, 0, HealthOrbitSectionToday);
+  prv_add_orbit_turn(view, &transition, &view->swap, 0, 0);
   prv_play(view, &transition);
 }
 
@@ -1432,7 +1427,7 @@ static int prv_week_row(int day) {
 //! pop out as it drops away, the sidebar turns a quarter round back to the top into the banner, and
 //! the week's rows drop out of its notch, the most recent first, each a ball stretching into its
 //! pill, the selected one's outline round it. From the days, the orbit turns back as it
-//! turns up, the days' bubbles going out as the section's comes back, alone, its color sweeping in.
+//! turns up, the days' bubbles going out as the section's comes back, alone.
 static void prv_animate_week_in(HealthOrbitView *view) {
   prv_finish(view);
   if (view->section != HealthOrbitSectionWorkout) {
@@ -1448,7 +1443,7 @@ static void prv_animate_week_in(HealthOrbitView *view) {
     // The week comes back with the day selected, or the row nearest it
     view->week_selection = prv_week_row(view->day);
     view->days = false;
-    prv_add_orbit_turn(view, &transition, &view->swap, 0, 0, HealthOrbitSectionToday);
+    prv_add_orbit_turn(view, &transition, &view->swap, 0, 0);
   } else {
     // From the card, on today
     view->week_selection = 0;
@@ -1499,10 +1494,10 @@ static void prv_animate_week_in(HealthOrbitView *view) {
 }
 
 //! Back, or Select on a day: the rows fold into balls and slip back into the notch, the oldest
-//! first, the banner turns back down into the sidebar, and the section's card, or the overview of
+//! first, the banner turns back down into the sidebar, and the section's card, or its card of
 //! the day selected, comes back up as its rings sweep in and its bubbles pop. To the day, the orbit
 //! then turns clockwise, the section's bubble going out at the top as the days' come in
-//! from the bottom, the day's to the notch, Today's colors sweeping in with them.
+//! from the bottom, the day's to the notch.
 static void prv_animate_week_out(HealthOrbitView *view, bool to_day) {
   prv_finish(view);
   const GSize display = view->layer.bounds.size;
@@ -1532,13 +1527,11 @@ static void prv_animate_week_out(HealthOrbitView *view, bool to_day) {
                 interpolate_moook_custom_duration(&s_turn_back), prv_turn_back_curve);
 
   if (to_day) {
-    const HealthOrbitSection from_color = view->color_section;
     view->days = true;
     prv_load_day(view, view->week_selection);
     prv_init_day_card(view, &view->card);
     view->day_offset = view->day * HEALTH_ORBIT_STEP;
-    prv_add_orbit_turn(view, &transition, &view->swap, prv_swap(view), DAYS_FROM_WEEK_DELAY,
-                       from_color);
+    prv_add_orbit_turn(view, &transition, &view->swap, prv_swap(view), DAYS_FROM_WEEK_DELAY);
   } else {
     prv_init_section_card(view, &view->card, view->section);
   }
