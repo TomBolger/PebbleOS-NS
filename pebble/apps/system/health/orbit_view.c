@@ -1489,9 +1489,11 @@ static void prv_animate_week_in(HealthOrbitView *view) {
   if (view->section != HealthOrbitSectionWorkout) {
     view->list = HealthOrbitListWeek;
   }
+  // Its rows shade the walks and runs, or the deep sleep, from their first frame
   if (view->section == HealthOrbitSectionSteps) {
-    // Its rows shade the walks and runs from their first frame
     health_data_read_week_walks(view->health_data);
+  } else if (view->section == HealthOrbitSectionSleep) {
+    health_data_read_past_deep_sleep(view->health_data);
   }
   const GSize display = view->layer.bounds.size;
   Transition transition = {};

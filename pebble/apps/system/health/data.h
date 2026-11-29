@@ -220,11 +220,15 @@ void health_data_read_week_walks(HealthData *health_data);
 //! @return The day's walks and runs, nullptr if not read
 const HealthSpans *health_data_walks_get(HealthData *health_data, int days_ago);
 
+//! Reads when the deep sleep of the nights before last night came, once a day
+//! @param health_data A pointer to the health data to use
+void health_data_read_past_deep_sleep(HealthData *health_data);
+
 //! Get the deep sleep of a night of health_data_sleep_get()
 //! @param health_data A pointer to the health data to use
 //! @param days_ago How many days before today the night ended
 //! @return Its deep sleep in minutes of its sleep, none if the watch did not keep when it came,
-//! nullptr past the history
+//! nullptr past the history or for a night before last night not yet read
 const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago);
 
 //! Read the workout going on from the workout service, or else the walk, run or open workout the

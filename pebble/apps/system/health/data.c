@@ -256,22 +256,17 @@ const HealthSpans *health_data_walks_get(HealthData *health_data, int days_ago) 
   return &health_data->walks[days_ago];
 }
 
-const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago) {
-  if (days_ago < 0 || days_ago >= HEALTH_DATA_NUM_DAYS) {
-    return nullptr;
-  }
-  return &health_data->deep_sleep_spans[days_ago];
-}
-
-//! Reads when the deep sleep of the nights with sleep came, as far as the watch has kept it
-static PBL_NOINLINE void prv_read_deep_sleep(HealthData *health_data) {
-  memset(health_data->deep_sleep_spans, 0, sizeof(health_data->deep_sleep_spans));
-  ActivitySleepDeepSpans *nights = app_malloc(sizeof(*nights) * HEALTH_DATA_NUM_DAYS);
+//! Reads when the deep sleep of the nights with sleep came, as far as the watch has kept it: last
+//! night's alone, from the sessions, or with it those of the nights before, from the activity
+//! settings file
+static PBL_NOINLINE void prv_read_deep_sleep(HealthData *health_data, int num_nights) {
+  ActivitySleepDeepSpans *nights = app_malloc(sizeof(*nights) * num_nights);
   if (!nights) {
     return;
   }
-  if (activity_get_sleep_deep_spans(HEALTH_DATA_NUM_DAYS, nights)) {
-    for (int i = 0; i < HEALTH_DATA_NUM_DAYS; i++) {
+  if (activity_get_sleep_deep_spans(num_nights, nights)) {
+    for (int i = 0; i < num_nights; i++) {
+      health_data->deep_sleep_spans[i] = (HealthSpans){};
       for (int j = 0; health_data->sleep_data[i] > 0 && j < ACTIVITY_SLEEP_DEEP_SPANS_MAX; j++) {
         const ActivitySleepDeepSpan *span = &nights[i].spans[j];
         health_data_spans_add(&health_data->deep_sleep_spans[i], span->start_min,
@@ -280,6 +275,22 @@ static PBL_NOINLINE void prv_read_deep_sleep(HealthData *health_data) {
     }
   }
   app_free(nights);
+}
+
+void health_data_read_past_deep_sleep(HealthData *health_data) {
+  const time_t midnight = time_start_of_today();
+  if (health_data->deep_sleep_midnight != midnight) {
+    prv_read_deep_sleep(health_data, HEALTH_DATA_NUM_DAYS);
+    health_data->deep_sleep_midnight = midnight;
+  }
+}
+
+const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int days_ago) {
+  if (days_ago < 0 || days_ago >= HEALTH_DATA_NUM_DAYS ||
+      (days_ago > 0 && health_data->deep_sleep_midnight != time_start_of_today())) {
+    return nullptr;
+  }
+  return &health_data->deep_sleep_spans[days_ago];
 }
 #endif
 
@@ -364,7 +375,8 @@ void health_data_update(HealthData *health_data) {
   }
 
 #if PBL_ROUND
-  prv_read_deep_sleep(health_data);
+  // Last night's comes with the sessions; the nights before it are read once a day, when shown
+  prv_read_deep_sleep(health_data, 1);
   health_data_update_walks(health_data);
 #endif
 
@@ -607,6 +619,7 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
   };
   prv_load_past_day(day_out);
 #if PBL_ROUND
+  health_data_read_past_deep_sleep(health_data);
   day_out->deep_sleep_spans = health_data->deep_sleep_spans[days_ago];
   // The minute file holds under a week of minutes, so only the days of the week can have walks
   if (days_ago < HEALTH_DATA_WALK_DAYS) {

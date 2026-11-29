@@ -305,8 +305,12 @@ static void prv_night_deep_spans(int night, ActivitySleepDeepSpans *spans_out) {
   }
 }
 
+//! Reads of the nights before last night kept in the activity settings file
+static int s_past_nights_reads;
+
 bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans *history) {
   cl_assert(history_len <= ACTIVITY_HISTORY_DAYS);
+  s_past_nights_reads += (history_len > 1);
   for (uint32_t i = 0; i < history_len; i++) {
     prv_night_deep_spans(i, &history[i]);
   }
@@ -420,6 +424,7 @@ static HealthData prv_sample_data(void) {
                             night.spans[j].start_min + night.spans[j].length_min);
     }
   }
+  data.deep_sleep_midnight = time_start_of_today();
   health_data_update_walks(&data);
   return data;
 }
@@ -1131,13 +1136,21 @@ void test_health_orbit_view__walks_are_found_as_the_activity_algorithm_detects_t
 }
 
 void test_health_orbit_view__nights_have_the_deep_sleep_the_watch_kept(void) {
-  // Read with the data, for the nights with sleep, from last night back
+  // Last night's is read with the data, from the sessions, without the settings file
+  s_past_nights_reads = 0;
   s_data = (HealthData){};
   health_data_update(&s_data);
   HealthDayData day;
   health_data_day_get(&s_data, 0, &day);
   prv_check_spans(&day.deep_sleep_spans, (const uint16_t[][2]){{52, 97}, {162, 197}, {262, 282}},
                   3);
+  cl_assert_equal_i(s_past_nights_reads, 0);
+  cl_assert(!health_data_deep_sleep_spans_get(&s_data, 1));
+  // The nights before it once a day, as they are first shown, for the nights with sleep
+  health_data_read_past_deep_sleep(&s_data);
+  health_data_read_past_deep_sleep(&s_data);
+  health_data_update(&s_data);
+  cl_assert_equal_i(s_past_nights_reads, 1);
   cl_assert_equal_p(health_data_deep_sleep_spans_get(&s_data, 1), &s_data.deep_sleep_spans[1]);
   prv_check_spans(health_data_deep_sleep_spans_get(&s_data, 1),
                   (const uint16_t[][2]){{47, 87}, {159, 189}, {256, 276}}, 3);
@@ -1154,6 +1167,24 @@ void test_health_orbit_view__nights_have_the_deep_sleep_the_watch_kept(void) {
   health_data_update(&s_data);
   health_data_day_get(&s_data, 0, &day);
   cl_assert_equal_i(day.deep_sleep_spans.count, 0);
+
+  // A new day reads them again as they are shown
+  pbl_realtime_set(NOW_UTC + PBL_SEC_PER_DAY);
+  health_data_update(&s_data);
+  cl_assert(!health_data_deep_sleep_spans_get(&s_data, 1));
+  health_data_day_get(&s_data, 1, &day);
+  cl_assert_equal_i(s_past_nights_reads, 2);
+}
+
+void test_health_orbit_view__sleep_week_reads_the_nights_before_last_as_it_opens(void) {
+  s_data = (HealthData){};
+  health_data_update(&s_data);
+  prv_render(&s_data, HealthOrbitSectionSleep);
+  s_past_nights_reads = 0;
+  prv_press(prv_select_click_handler, 1);
+  cl_assert(s_view->week);
+  cl_assert_equal_i(s_past_nights_reads, 1);
+  cl_assert(health_data_deep_sleep_spans_get(&s_data, 1));
 }
 
 void test_health_orbit_view__days_have_their_walks_and_nights_their_deep_sleep(void) {

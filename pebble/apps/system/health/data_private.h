@@ -50,6 +50,7 @@ typedef struct HealthData {
   time_t walks_midnight;                    //!< Today's midnight when they were read
   int32_t walks_steps;                      //!< Today's steps when its walks were read
   HealthSpans deep_sleep_spans[HEALTH_DATA_NUM_DAYS]; //!< Deep sleep of the nights of sleep_data
+  time_t deep_sleep_midnight; //!< Today's midnight when the nights before last were read
 #endif
 
   int32_t hr_zone1_minutes;
