@@ -65,7 +65,9 @@ void health_data_spans_add(HealthSpans *spans, int32_t from, int32_t to);
 //! them, at least 10 minutes of 40 steps or more a minute, without 8 minutes in a row below that
 //! @param minute_steps The steps of each minute of the day, in order
 //! @param num_minutes Number of minutes in \a minute_steps
-//! @param day_steps The day's steps, which the minutes' are scaled to
+//! @param day_steps The day's steps, which the minutes' are scaled down to if they have more
+//! @param day_over Whether the day is over: the steps the minutes lack came before them, as the
+//! watch drops a day's first minutes, rather than after them, as it is yet to store today's last
 //! @param[out] walks_out Each walk or run, from the day's steps before it to those by its end
 void health_data_find_walks(const uint8_t *minute_steps, uint32_t num_minutes, int32_t day_steps,
-                            HealthSpans *walks_out);
+                            bool day_over, HealthSpans *walks_out);
