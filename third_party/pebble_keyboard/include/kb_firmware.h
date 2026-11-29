@@ -15,8 +15,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <pebble/applib/app_timer.h>
 #include <applib/applib_malloc.auto.h>
+#include <pebble/applib/app_timer.h>
 #include <pebble/applib/fonts/fonts.h>
 #include <pebble/applib/graphics/gpath.h>
 #include <pebble/applib/graphics/graphics.h>
@@ -27,10 +27,10 @@
 #include <pebble/applib/ui/vibes.h>
 #include <pebble/applib/ui/window_manager.h>
 #include <pebble/applib/ui/window_stack.h>
-#include <kernel/ui/kernel_ui.h>
-#include <pebble/ui/modals/modal_manager.h>
-#include <resource/resource_ids.auto.h>
 #include <pebble/syscall/syscall.h>
+#include <pebble/ui/modals/modal_manager.h>
+#include <pebble/ui/system_ui.h>
+#include <resource/resource_ids.auto.h>
 
 // The SDK's signatures take a GRect by value and return it; applib has variants that match them
 #define layer_get_bounds(layer) layer_get_bounds_by_value(layer)
