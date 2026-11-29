@@ -192,6 +192,12 @@ void health_data_find_deep_sleep(const ActivitySession *sessions, uint32_t num_s
   }
 }
 
+//! Noon of the day \a days_ago days before today, half a day from its midnights whichever way the
+//! clock changed since, for the day's date and weekday: now less whole days can be a day off
+static time_t prv_day_noon(int days_ago) {
+  return time_start_of_today() - days_ago * PBL_SEC_PER_DAY + PBL_SEC_PER_DAY / 2;
+}
+
 #if PBL_ROUND
 //! Reads the walks and runs of the day \a days_ago days before today from its minutes, today's to
 //! now, none if the watch no longer has them
@@ -200,8 +206,7 @@ static PBL_NOINLINE void prv_read_walks(int days_ago, int32_t day_steps, HealthS
   if (day_steps <= 0) {
     return;
   }
-  // From noon, a day away from midnight whichever way the clock changed
-  const time_t noon = time_start_of_today() - days_ago * PBL_SEC_PER_DAY + PBL_SEC_PER_DAY / 2;
+  const time_t noon = prv_day_noon(days_ago);
   const time_t start = time_util_get_midnight_of(noon);
   const time_t end =
       days_ago ? time_util_get_midnight_of(noon + PBL_SEC_PER_DAY) : pbl_realtime() + 1;
@@ -535,7 +540,7 @@ static PBL_NOINLINE void prv_load_past_day(HealthDayData *day) {
   day->distance_meters = prv_metric_on_day(ActivityMetricDistanceMeters, day->days_ago);
   day->active_seconds = prv_metric_on_day(ActivityMetricActiveSeconds, day->days_ago);
 
-  const time_t time = pbl_realtime() - day->days_ago * PBL_SEC_PER_DAY;
+  const time_t time = prv_day_noon(day->days_ago);
   struct pbl_tm local_tm;
   pbl_localtime_r(&time, &local_tm);
   ActivityMetricAverages averages;
