@@ -192,10 +192,26 @@ void test_alerts_preferences__group_by_off_becomes_grouping_off(void) {
   cl_assert(!alerts_preferences_get_notification_grouping());
   cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
 
-  // Once Grouping is stored, it is not migrated again
+  // Once Grouping is stored, it is not migrated again, and stacks by app as Group by says
   prv_set_grouping(true);
   alerts_preferences_init();
   cl_assert(alerts_preferences_get_notification_grouping());
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+  cl_assert(alerts_preferences_get_notification_group_by_app());
+}
+
+// A sender range cleared later, as the phone does to stop grouping by sender, stacks by app
+void test_alerts_preferences__group_by_app_without_sender_range(void) {
+  prv_set_group_by_app(false);
+  prv_set_grouping_range(NotificationGroupingRange_OneDay);
+  prv_set_grouping(true);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_group_by_app());
+
+  prv_set_grouping_range(NotificationGroupingRange_Never);
+  alerts_preferences_init();
+  cl_assert_equal_i(alerts_preferences_get_notification_group_by(), NotificationGroupBy_App);
+  cl_assert(alerts_preferences_get_notification_group_by_app());
 }
 
 void test_alerts_preferences__group_by_set(void) {

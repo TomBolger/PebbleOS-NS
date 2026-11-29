@@ -520,7 +520,6 @@ void alerts_preferences_init(void) {
       !s_notification_group_by_app &&
       (alerts_preferences_get_notification_grouping_range() == NotificationGroupingRange_Never)) {
     s_notification_grouping = false;
-    s_notification_group_by_app = true;
   }
 
   prv_migrate_legacy_dnd_schedule(&file);
@@ -656,7 +655,7 @@ void alerts_preferences_set_notification_group_by(NotificationGroupBy group_by) 
 }
 
 bool alerts_preferences_get_notification_group_by_app(void) {
-  return s_notification_group_by_app;
+  return alerts_preferences_get_notification_group_by() == NotificationGroupBy_App;
 }
 
 bool alerts_preferences_get_notification_grouping(void) {
