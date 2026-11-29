@@ -507,19 +507,25 @@ void alerts_preferences_init(void) {
   RESTORE_PREF(PREF_KEY_DND_AUTO_DISMISS, s_dnd_auto_dismiss);
 #undef RESTORE_PREF
 
+  const bool group_by_app_stored =
+      pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUP_BY_APP, strlen(PREF_KEY_NOTIF_GROUP_BY_APP));
+  const bool sender_range =
+      (alerts_preferences_get_notification_grouping_range() != NotificationGroupingRange_Never);
   // A sender range chosen before Group by existed still groups by sender
-  if (!pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUP_BY_APP,
-                           strlen(PREF_KEY_NOTIF_GROUP_BY_APP))) {
-    s_notification_group_by_app =
-        (alerts_preferences_get_notification_grouping_range() == NotificationGroupingRange_Never);
+  if (!group_by_app_stored) {
+    s_notification_group_by_app = !sender_range;
   }
-  // Group by Off, which Grouping replaced, stored neither an app nor a sender range
-  if (!pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUPING, strlen(PREF_KEY_NOTIF_GROUPING)) &&
-      pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUP_BY_APP,
-                          strlen(PREF_KEY_NOTIF_GROUP_BY_APP)) &&
-      !s_notification_group_by_app &&
-      (alerts_preferences_get_notification_grouping_range() == NotificationGroupingRange_Never)) {
-    s_notification_grouping = false;
+  // Until Grouping is stored, a chosen Never, as stock's Group by Sender and the later Group by Off
+  // store it, lists notifications one by one
+  if (!sender_range &&
+      !pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUPING, strlen(PREF_KEY_NOTIF_GROUPING))) {
+    const bool never_chosen = group_by_app_stored
+                                  ? !s_notification_group_by_app
+                                  : pbl_settings_exists(&file, PREF_KEY_NOTIF_GROUPING_RANGE,
+                                                        strlen(PREF_KEY_NOTIF_GROUPING_RANGE));
+    if (never_chosen) {
+      s_notification_grouping = false;
+    }
   }
 
   prv_migrate_legacy_dnd_schedule(&file);
@@ -683,6 +689,11 @@ NotificationGroupingRange alerts_preferences_get_notification_grouping_range(voi
   return (s_notification_grouping_range < NotificationGroupingRangeCount)
              ? s_notification_grouping_range
              : NotificationGroupingRange_Never;
+}
+
+void alerts_preferences_set_notification_grouping_range(NotificationGroupingRange range) {
+  s_notification_grouping_range = range;
+  SET_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
 }
 
 NotificationStatusBarStyle alerts_preferences_get_notification_status_bar_style(void) {

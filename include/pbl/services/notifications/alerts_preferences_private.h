@@ -208,6 +208,13 @@ typedef enum {
  */
 NotificationGroupingRange alerts_preferences_get_notification_grouping_range(void);
 
+/**
+ * @brief Set the notification grouping range.
+ *
+ * @param range Grouping range.
+ */
+void alerts_preferences_set_notification_grouping_range(NotificationGroupingRange range);
+
 /** @brief What notifications the phone doesn't stack are stacked by in history, when grouped. */
 typedef enum {
   /** The app that posted them, as the phone does (default). */
