@@ -806,6 +806,42 @@ void test_kernel__work_runs_in_order_and_coalesces(void) {
   cl_assert_equal_s(s_trace, "10");
 }
 
+static void prv_work_slow(struct pbl_work *work) {
+  pbl_thread_sleep(PBL_MSEC(300));
+}
+
+static void *s_watch_fn;
+static uint64_t s_watch_ticks;
+
+static void prv_work_watch_get(struct pbl_work *work) {
+  pbl_workq_watch_get(&s_wq, &s_watch_fn, &s_watch_ticks);
+}
+
+static void prv_watch(void *arg) {
+  // The slow item runs as the watch starts, and counts in full; the quick one after it does not
+  // beat it, and the item reading the watch is not in it.
+  pbl_work_submit(&s_wq, &s_works[0]);
+  pbl_thread_sleep(PBL_MSEC(100));
+  pbl_workq_watch_start(&s_wq);
+  pbl_work_submit(&s_wq, &s_works[1]);
+  pbl_work_submit(&s_wq, &s_works[2]);
+  pbl_workq_flush(&s_wq);
+  pbl_test_kernel_stop();
+}
+
+void test_kernel__work_watch_names_the_longest_item(void) {
+  pbl_work_init(&s_works[0], prv_work_slow);
+  pbl_work_init(&s_works[1], prv_work_trace);
+  pbl_work_init(&s_works[2], prv_work_watch_get);
+  s_watch_fn = nullptr;
+  s_watch_ticks = 0U;
+  prv_spawn_q(1);
+  prv_spawn(0, "main", 2, prv_watch, nullptr);
+  pbl_test_kernel_run();
+  cl_assert(s_watch_fn == (void *)prv_work_slow);
+  cl_assert(s_watch_ticks >= pbl_ms_to_ticks(300));
+}
+
 static void prv_isr_drain(void *arg) {
   // The queue must not need one wake-up per item, however many pile up in one ISR.
   pbl_test_isr_enter();
