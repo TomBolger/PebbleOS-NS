@@ -24,6 +24,14 @@ config QR_CODE_GENERATOR
     help
       Build the QR Code generator library.
 
+config PEBBLE_KEYBOARD
+    bool "Touch keyboard"
+    depends on TOUCH
+    default y
+    help
+      Build the on-screen touch keyboard of the pebble-keyboard package, and
+      its word list as a system resource, for the Keyboard reply.
+
 config UPNG
     bool "uPNG"
     help
