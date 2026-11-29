@@ -208,6 +208,10 @@ PBL_SYSCALL(void, sys_touch_set_raw_subscribed, (VAL, bool, subscribed)) {
 }
 
 PBL_SYSCALL(void, sys_touch_reset) {
+  // A new subscriber starts from a clean contact. A contact in progress ends with a Liftoff, so
+  // what saw its Touchdown (the backlight hold, the idle timeout, recognizers) sees it end, and a
+  // finger still down starts a fresh gesture with its next sample.
+  touch_release_active();
   touch_reset();
 }
 
