@@ -11,6 +11,7 @@
 #include <pbl/util/trig.h>
 
 #include <applib/applib_malloc.auto.h>
+#include <applib/dark_mode_service.h>
 #include <applib/graphics/gdraw_command_image.h>
 #include <applib/graphics/gdraw_command_transforms.h>
 #include <applib/graphics/graphics.h>
@@ -22,6 +23,9 @@
 #include <applib/ui/animation_interpolate.h>
 #include <applib/ui/layer.h>
 #include <applib/ui/menu_layer_private.h>
+#include <applib/ui/window_private.h>
+#include <applib/ui/window_stack.h>
+#include <applib/ui/window_stack_private.h>
 #include <shell/prefs_syscalls.h>
 
 #ifdef CONFIG_TOUCH
@@ -85,6 +89,10 @@ typedef struct PillActionMenu {
   //! Closing from all the way open, it lands with the bounce it opened with
   bool closing_bounces;
   bool from_banner;
+  //! In a window of its own, over the window it opened from (see pill_action_menu_push)
+  bool in_window;
+  //! That window is going: the menu ends with it
+  bool unloading;
 
   GColor color;
   GColor text_color;
@@ -142,6 +150,8 @@ typedef struct PillActionMenu {
   bool touch_registered;
   int16_t drag_rows_applied;
 #endif
+
+  Window own_window;
 } PillActionMenu;
 
 // ---------------------------------------------------------------------------------------------
@@ -662,11 +672,55 @@ static void prv_unschedule(Animation **animation) {
   }
 }
 
+static const WindowTransitionImplementation s_push_transition;
+static const WindowTransitionImplementation s_pop_transition;
+
+//! The transition of the menu's own window that \a animation plays, while it plays it
+static WindowTransitioningContext *prv_transition(PillActionMenu *menu, Animation *animation) {
+  if (!menu->in_window || !animation) {
+    return nullptr;
+  }
+  WindowTransitioningContext *context = &menu->window->parent_window_stack->transition_context;
+  const bool ours = (context->implementation == &s_push_transition) ||
+                    (context->implementation == &s_pop_transition);
+  return (ours && (context->animation == animation)) ? context : nullptr;
+}
+
+//! The window the menu's own window covers or uncovers in \a context, NULL once it has gone
+static Window *prv_window_under(const WindowTransitioningContext *context) {
+  return (context->implementation == &s_push_transition) ? context->window_from
+                                                         : context->window_to;
+}
+
+static void prv_set_window_x(Window *window, int16_t x) {
+  GRect frame = window->layer.frame;
+  frame.origin.x = x;
+  layer_set_frame(&window->layer, &frame);
+}
+
+static int16_t prv_slide_offset(PillActionMenu *menu) {
+  return (int16_t)(PBL_DISPLAY_WIDTH * prv_eased(menu) / 1000);
+}
+
+//! Slides the window under the menu's own, which comes back to rest without the bounce: nothing
+//! is drawn where it would leave
+static void prv_slide_window_under(PillActionMenu *menu, Window *under) {
+  prv_set_window_x(under, (int16_t)-PBL_MAX(prv_slide_offset(menu), 0));
+}
+
 //! Slides what the menu opened from left, in step with the edge the actions come in behind: the
-//! card, or the window's content with the menu among it, keeping the action menu's own layer in
-//! place
+//! window under the menu's own, the card, or the window's content with the menu among it, keeping
+//! the action menu's own layer in place
 static void prv_slide(PillActionMenu *menu) {
-  const int16_t offset = (int16_t)(PBL_DISPLAY_WIDTH * prv_eased(menu) / 1000);
+  const int16_t offset = prv_slide_offset(menu);
+  if (menu->in_window) {
+    const WindowTransitioningContext *context = prv_transition(menu, menu->motion);
+    Window *under = context ? prv_window_under(context) : nullptr;
+    if (under) {
+      prv_slide_window_under(menu, under);
+    }
+    return;
+  }
   if (menu->from_banner) {
     Layer *card = menu->banner.card;
     if (card) {
@@ -710,6 +764,10 @@ static void prv_destroy(PillActionMenu *menu) {
 
 static void prv_motion_update(Animation *animation, const AnimationProgress p) {
   PillActionMenu *menu = animation_get_context(animation);
+  if (animation != menu->motion) {
+    // Run to its end as the closing starts: the closing turns back from where it is
+    return;
+  }
   menu->progress = menu->motion_from +
                    (menu->motion_to - menu->motion_from) * (int32_t)p / ANIMATION_NORMALIZED_MAX;
   prv_slide(menu);
@@ -721,19 +779,43 @@ static void prv_motion_stopped(Animation *animation, bool finished, void *contex
   if (animation != menu->motion) {
     return;
   }
+  WindowTransitioningContext *transition = prv_transition(menu, animation);
   menu->motion = nullptr;
   menu->progress = menu->motion_to;
-  prv_slide(menu);
-  if (menu->closing) {
-    prv_destroy(menu);
-  } else {
-    layer_mark_dirty(&menu->layer);
+  if (!transition) {
+    prv_slide(menu);
+    if (menu->closing) {
+      prv_destroy(menu);
+    } else {
+      layer_mark_dirty(&menu->layer);
+    }
+    return;
+  }
+  // The window under rests where it was, in sight or not, and the window moved away from leaves:
+  // the one under the open menu, or the menu's own, which ends the menu as it unloads
+  Window *under = prv_window_under(transition);
+  if (under) {
+    prv_set_window_x(under, 0);
+  }
+  layer_mark_dirty(&menu->layer);
+  window_transition_context_disappear(transition);
+}
+
+//! The window coming in appears as the motion starts, taking the clicks
+static void prv_transition_setup(Animation *animation) {
+  PillActionMenu *menu = animation_get_context(animation);
+  WindowTransitioningContext *transition = prv_transition(menu, animation);
+  if (transition) {
+    window_transition_context_appear(transition);
   }
 }
 
-static void prv_run_motion(PillActionMenu *menu, int32_t to) {
-  prv_unschedule(&menu->motion);
+static Animation *prv_create_motion(PillActionMenu *menu, int32_t to) {
   static const AnimationImplementation s_implementation = {
+    .update = prv_motion_update,
+  };
+  static const AnimationImplementation s_transition_implementation = {
+    .setup = prv_transition_setup,
     .update = prv_motion_update,
   };
   menu->motion_from = menu->progress;
@@ -741,11 +823,20 @@ static void prv_run_motion(PillActionMenu *menu, int32_t to) {
   const int32_t distance = PBL_ABS(to - menu->progress);
   Animation *motion = animation_create();
   if (motion) {
-    menu->motion = motion;
-    animation_set_implementation(motion, &s_implementation);
+    animation_set_implementation(
+        motion, menu->in_window ? &s_transition_implementation : &s_implementation);
     animation_set_duration(motion, (uint32_t)(OPEN_MS * distance / 1000) + 1);
     animation_set_curve(motion, AnimationCurveLinear);
     animation_set_handlers(motion, (AnimationHandlers){.stopped = prv_motion_stopped}, menu);
+  }
+  return motion;
+}
+
+static void prv_run_motion(PillActionMenu *menu, int32_t to) {
+  prv_unschedule(&menu->motion);
+  Animation *motion = prv_create_motion(menu, to);
+  if (motion) {
+    menu->motion = motion;
     if (animation_schedule(motion)) {
       return;
     }
@@ -917,6 +1008,108 @@ static void prv_click_config_provider(void *context) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// In a window of its own
+
+static Animation *prv_push_create_animation(WindowTransitioningContext *context) {
+  PillActionMenu *menu = window_get_user_data(context->window_to);
+  menu->motion = prv_create_motion(menu, 1000);
+  if (!menu->motion) {
+    // No animation: open at once, as the window does
+    menu->progress = 1000;
+  }
+  return menu->motion;
+}
+
+static Animation *prv_pop_create_animation(WindowTransitioningContext *context) {
+  PillActionMenu *menu = window_get_user_data(context->window_from);
+  // Whatever took its window off the stack, the menu is closing
+  menu->closing = true;
+  menu->motion = prv_create_motion(menu, 0);
+  if (!menu->motion) {
+    // No animation: close at once, as the window does
+    menu->progress = 0;
+  }
+  // The window under is where the menu has it from the first frame
+  prv_slide_window_under(menu, context->window_to);
+  return menu->motion;
+}
+
+//! The window under the menu's own as the motion has it, with the menu over it
+static void prv_transition_render(WindowTransitioningContext *context, GContext *ctx) {
+  const bool push = (context->implementation == &s_push_transition);
+  Window *under = push ? context->window_from : context->window_to;
+  Window *menu_window = push ? context->window_to : context->window_from;
+  if (under) {
+    window_render(under, ctx);
+  }
+  if (menu_window) {
+    window_render(menu_window, ctx);
+  }
+}
+
+// Both windows stay on screen while the menu moves, so that both can be drawn: the window coming
+// in appears as it starts, the one moved away from disappears once it is over.
+static const WindowTransitionImplementation s_push_transition = {
+  .create_animation = prv_push_create_animation,
+  .render = prv_transition_render,
+};
+
+static const WindowTransitionImplementation s_pop_transition = {
+  .create_animation = prv_pop_create_animation,
+  .render = prv_transition_render,
+};
+
+//! The menu ends with its window, closing at once if nothing closed it, e.g. as the app exits
+static void prv_window_unload(Window *window) {
+  PillActionMenu *menu = window_get_user_data(window);
+  menu->unloading = true;
+  if (menu->closing) {
+    prv_destroy(menu);
+  } else {
+    action_menu_close(menu->action_menu, false /* animated */);
+  }
+}
+
+static void prv_init_window(PillActionMenu *menu) {
+  Window *window = &menu->own_window;
+  window_init(window, WINDOW_NAME("Pill Action Menu"));
+  window_set_user_data(window, menu);
+  window_set_fullscreen(window, true);
+  // What it covers shows until the menu has moved over it
+  window_set_background_color(window, GColorClear);
+  window_set_window_handlers(window, &(WindowHandlers){
+                                       .unload = prv_window_unload,
+                                     });
+  menu->window = window;
+}
+
+//! Takes the menu's window off its stack, playing the opening backwards if the window is on top,
+//! and so in sight. The menu ends as the window unloads.
+static void prv_close_window(PillActionMenu *menu, bool animated) {
+  Window *window = menu->window;
+  if (menu->unloading) {
+    prv_destroy(menu);
+    return;
+  }
+  if (!window_stack_contains_window(window->parent_window_stack, window)) {
+    // Closing already: not animated, end that at once
+    if (!animated && menu->motion) {
+      animation_set_elapsed(menu->motion, animation_get_duration(menu->motion, true, true));
+    }
+    return;
+  }
+  // The opening, if it still plays, is run to its end as the closing starts from where it is, or,
+  // not animated, the window under is back at once
+  const WindowTransitioningContext *opening = prv_transition(menu, menu->motion);
+  menu->motion = nullptr;
+  if (opening && !animated && prv_window_under(opening)) {
+    prv_set_window_x(prv_window_under(opening), 0);
+  }
+  window_stack_remove_with_transition(
+      window, animated ? &s_pop_transition : &g_window_transition_none_implementation);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Open / close
 
 //! The action menu is closing: play the opening backwards, out of a menu into the pill of the
@@ -927,6 +1120,10 @@ static void prv_host_close(ActionMenu *action_menu, bool animated, void *context
   menu->closing = true;
   // A banner swings back as it swung out; closed mid-opening, it turns back on the same curve
   menu->closing_bounces = menu->from_banner && (menu->progress >= 1000);
+  if (menu->in_window) {
+    prv_close_window(menu, animated);
+    return;
+  }
   if (!animated) {
     prv_destroy(menu);
     return;
@@ -941,16 +1138,16 @@ static const ActionMenuHost s_host = {
   .close = prv_host_close,
 };
 
-//! Opens the action menu of \a menu_config over \a setup's window, set up as \a setup is, with
-//! its result windows on \a window_stack. Takes \a icon, NULL for none.
+//! Opens the action menu of \a menu_config over \a setup's window, or in a window of its own
+//! pushed onto \a window_stack, set up as \a setup is, with its result windows on
+//! \a window_stack. Takes \a icon, NULL for none.
 static ActionMenu *prv_open(const PillActionMenu *setup, WindowStack *window_stack,
                             PillActionMenuOpenHosted open_hosted, ActionMenuConfig *menu_config,
                             GDrawCommandImage *icon) {
   const ActionMenuLevel *root = menu_config->root_level;
-  Window *window = setup->window;
   PillActionMenu *menu = nullptr;
   ActionMenu *action_menu = nullptr;
-  if (root && (root->num_items > 0) && window) {
+  if (root && (root->num_items > 0) && (setup->window || setup->in_window)) {
     menu = applib_zalloc(sizeof(PillActionMenu));
   }
   if (menu) {
@@ -963,6 +1160,10 @@ static ActionMenu *prv_open(const PillActionMenu *setup, WindowStack *window_sta
     return nullptr;
   }
   *menu = *setup;
+  if (menu->in_window) {
+    prv_init_window(menu);
+  }
+  Window *window = menu->window;
   menu->action_menu = action_menu;
   menu->open = true;
   menu->window_click_config = window->click_config_provider;
@@ -990,7 +1191,12 @@ static ActionMenu *prv_open(const PillActionMenu *setup, WindowStack *window_sta
   prv_show_level(menu);
   window_set_click_config_provider_with_context(window, prv_click_config_provider, menu);
   prv_touch_register(menu);
-  prv_run_motion(menu, 1000);
+  if (menu->in_window) {
+    // The window comes in as the menu opens
+    window_stack_push_with_transition(window_stack, window, &s_push_transition, &s_pop_transition);
+  } else {
+    prv_run_motion(menu, 1000);
+  }
   return action_menu;
 }
 
@@ -1033,6 +1239,39 @@ ActionMenu *pill_action_menu_open_from_banner(const PillActionMenuBannerConfig *
   const AppResourceInfo *icon = &config->banner.icon;
   return prv_open(&setup, config->window_stack, config->open_hosted, menu_config,
                   gdraw_command_image_create_with_resource_system(icon->res_app_num, icon->res_id));
+}
+
+ActionMenu *pill_action_menu_push(WindowStack *window_stack, ActionMenuConfig *menu_config) {
+  // It opens over the window on top, and its window must go on the stack
+  if (!window_stack_get_top_window(window_stack) || window_stack->lock_push) {
+    return nullptr;
+  }
+  // The rows follow the system theme, the circle and highlight take the menu's colours where
+  // they show against them
+  const GColor background = dark_mode_service_peek() ? GColorBlack : GColorWhite;
+  const GColor foreground = gcolor_legible_over(background);
+  GColor color = menu_config->colors.background;
+  if (gcolor_is_invisible(color) || gcolor_equal(color, background)) {
+    color = foreground;
+  }
+  GColor text_color = menu_config->colors.foreground;
+  if (gcolor_is_invisible(text_color) || gcolor_equal(text_color, color)) {
+    text_color = gcolor_legible_over(color);
+  }
+  PillActionMenu setup = {
+    .in_window = true,
+    .from_banner = true,
+    .color = color,
+    .text_color = text_color,
+    .background = background,
+    .foreground = foreground,
+    .font = {fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 24},
+    .small_font = {fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 18},
+    .row_height = 24 + ROW_PADDING,
+  };
+  // With no banner to swing out of, the circle grows in from just above the screen
+  prv_capture_banner(&setup, &(PillActionMenuBanner){});
+  return prv_open(&setup, window_stack, nullptr, menu_config, nullptr);
 }
 
 #endif // PBL_ROUND
