@@ -95,6 +95,232 @@ int16_t menu_round_rest_offset(int16_t frame_h, int16_t content_h, int16_t span_
   return PBL_CLAMP(centred, lowest, highest);
 }
 
+// A side arc works in angles up from the middle of its side, from -ARC_QUARTER at the bottom to
+// ARC_QUARTER at the top, and points in sixteenths of a pixel.
+#define ARC_QUARTER (TRIG_MAX_ANGLE / 4)
+#define ARC_SUB     16
+
+static int32_t prv_signed_angle(int32_t angle) {
+  angle %= TRIG_MAX_ANGLE;
+  if (angle > TRIG_MAX_ANGLE / 2) {
+    return angle - TRIG_MAX_ANGLE;
+  }
+  return (angle < -TRIG_MAX_ANGLE / 2) ? (angle + TRIG_MAX_ANGLE) : angle;
+}
+
+//! The angle up from the middle of a side of the point \a dx out from the middle towards that
+//! side and \a dy below it
+static int32_t prv_side_up_angle(int32_t dx, int32_t dy) {
+  return prv_signed_angle(atan2_lookup((int16_t)-dy, (int16_t)dx));
+}
+
+//! The angle up from the middle of a side of the point of a circle of \a radius on it, \a dy below
+//! the middle, or the top or bottom of it past them
+static int32_t prv_side_elevation(int32_t radius, int32_t dy) {
+  dy = PBL_CLAMP(dy, -radius, radius);
+  return prv_side_up_angle(integer_sqrt(((int64_t)radius * radius) - ((int64_t)dy * dy)), dy);
+}
+
+//! Between an angle up from the middle of a side and one clockwise from the top
+static int32_t prv_side_to_clockwise(int32_t up, bool right) {
+  return right ? (ARC_QUARTER - up) : ((3 * ARC_QUARTER) + up);
+}
+
+static int32_t prv_clockwise_to_side(int32_t angle, bool right) {
+  return prv_signed_angle(right ? (ARC_QUARTER - angle) : (angle - (3 * ARC_QUARTER)));
+}
+
+//! The angle a length along a circle of \a radius takes, both in px
+static int32_t prv_arc_angle(int32_t radius, int32_t length) {
+  // 2 pi as 44 / 7
+  return (int32_t)(((int64_t)length * TRIG_MAX_ANGLE * 7) / (44 * PBL_MAX(radius, 1)));
+}
+
+typedef struct {
+  GSize display;
+  int32_t radius;
+  bool right;
+  int64_t clearance_sq;
+} SideArc;
+
+//! The squared distance, in sixteenths of a pixel, from the point of \a arc \a up from the middle
+//! of its side to the nearest pixel centre of \a box
+static int64_t prv_arc_box_distance_sq(const SideArc *arc, int32_t up, GRect box) {
+  const int32_t out = (arc->radius * ARC_SUB * cos_lookup(up)) / TRIG_MAX_RATIO;
+  const int32_t x = (arc->display.w / 2) * ARC_SUB + (arc->right ? out : -out);
+  const int32_t y =
+      (arc->display.h / 2) * ARC_SUB - (arc->radius * ARC_SUB * sin_lookup(up)) / TRIG_MAX_RATIO;
+  const int32_t x0 = box.origin.x * ARC_SUB;
+  const int32_t x1 = (box.origin.x + box.size.w - 1) * ARC_SUB;
+  const int32_t y0 = box.origin.y * ARC_SUB;
+  const int32_t y1 = (box.origin.y + box.size.h - 1) * ARC_SUB;
+  const int64_t dx = PBL_MAX(PBL_MAX(x0 - x, x - x1), 0);
+  const int64_t dy = PBL_MAX(PBL_MAX(y0 - y, y - y1), 0);
+  return (dx * dx) + (dy * dy);
+}
+
+static bool prv_arc_near_box(const SideArc *arc, int32_t up, GRect box) {
+  return prv_arc_box_distance_sq(arc, up, box) < arc->clearance_sq;
+}
+
+//! The angles up from the middle of the side of \a arc between which it comes within its clearance
+//! of \a box, the last clear ones either side of that.
+//! @return false if no part of the side does
+static bool prv_arc_box_conflict(const SideArc *arc, int16_t clearance, GRect box, int32_t *lo,
+                                 int32_t *hi) {
+  if ((box.size.w <= 0) || (box.size.h <= 0) ||
+      menu_round_arc_clears(arc->display, arc->radius, clearance, box, nullptr)) {
+    return false;
+  }
+  // The box's corners as seen from the middle, widened by the clearance
+  int32_t span_lo = ARC_QUARTER;
+  int32_t span_hi = -ARC_QUARTER;
+  for (int i = 0; i < 4; i++) {
+    const int32_t x = box.origin.x + ((i & 1) ? (box.size.w - 1) : 0) - (arc->display.w / 2);
+    const int32_t y = box.origin.y + ((i & 2) ? (box.size.h - 1) : 0) - (arc->display.h / 2);
+    const int32_t up = prv_side_up_angle(arc->right ? x : -x, y);
+    span_lo = PBL_MIN(span_lo, up);
+    span_hi = PBL_MAX(span_hi, up);
+  }
+  const int32_t widen = prv_arc_angle(arc->radius, clearance + 1);
+  span_lo = PBL_MAX(span_lo - widen, -ARC_QUARTER);
+  span_hi = PBL_MIN(span_hi + widen, ARC_QUARTER);
+  if (span_hi < span_lo) {
+    return false;
+  }
+  // Along so short a stretch of the circle the distance falls to a single least one
+  int32_t l = span_lo;
+  int32_t r = span_hi;
+  while (r - l > 2) {
+    const int32_t m1 = l + (r - l) / 3;
+    const int32_t m2 = r - (r - l) / 3;
+    if (prv_arc_box_distance_sq(arc, m1, box) < prv_arc_box_distance_sq(arc, m2, box)) {
+      r = m2;
+    } else {
+      l = m1;
+    }
+  }
+  int32_t nearest = l;
+  for (int32_t up = l + 1; up <= r; up++) {
+    if (prv_arc_box_distance_sq(arc, up, box) < prv_arc_box_distance_sq(arc, nearest, box)) {
+      nearest = up;
+    }
+  }
+  if (!prv_arc_near_box(arc, nearest, box)) {
+    return false;
+  }
+  // Bisect for the edges: the clear side of each is kept
+  int32_t clear = span_lo;
+  int32_t near = nearest;
+  if (prv_arc_near_box(arc, clear, box)) {
+    clear = -ARC_QUARTER - 1;
+  } else {
+    while (near - clear > 1) {
+      const int32_t mid = (near + clear) / 2;
+      if (prv_arc_near_box(arc, mid, box)) {
+        near = mid;
+      } else {
+        clear = mid;
+      }
+    }
+  }
+  *lo = clear;
+  clear = span_hi;
+  near = nearest;
+  if (prv_arc_near_box(arc, clear, box)) {
+    clear = ARC_QUARTER + 1;
+  } else {
+    while (clear - near > 1) {
+      const int32_t mid = (near + clear) / 2;
+      if (prv_arc_near_box(arc, mid, box)) {
+        near = mid;
+      } else {
+        clear = mid;
+      }
+    }
+  }
+  *hi = clear;
+  return true;
+}
+
+bool menu_round_arc_clears(GSize display, int16_t radius, int16_t clearance, GRect box,
+                           int32_t *angle) {
+  const int32_t x0 = box.origin.x - (display.w / 2);
+  const int32_t x1 = x0 + box.size.w - 1;
+  const int32_t y0 = box.origin.y - (display.h / 2);
+  const int32_t y1 = y0 + box.size.h - 1;
+  const int32_t far_x = (PBL_ABS(x0) > PBL_ABS(x1)) ? x0 : x1;
+  const int32_t far_y = (PBL_ABS(y0) > PBL_ABS(y1)) ? y0 : y1;
+  const int32_t near_x = PBL_CLAMP(0, x0, x1);
+  const int32_t near_y = PBL_CLAMP(0, y0, y1);
+  const int64_t far_sq = ((int64_t)far_x * far_x) + ((int64_t)far_y * far_y);
+  const int64_t near_sq = ((int64_t)near_x * near_x) + ((int64_t)near_y * near_y);
+  const int64_t inner = PBL_MAX(radius - clearance, 0);
+  const int64_t outer = radius + clearance;
+  if ((far_sq <= inner * inner) || (near_sq >= outer * outer)) {
+    return true;
+  }
+  if (angle) {
+    // A box inside the circle comes nearest it at its farthest corner, one outside at its
+    // nearest point
+    const int32_t r_sq = radius * radius;
+    const bool inside = (r_sq - near_sq) > (far_sq - r_sq);
+    const int32_t x = inside ? far_x : near_x;
+    const int32_t y = inside ? far_y : near_y;
+    *angle = atan2_lookup((int16_t)x, (int16_t)-y);
+  }
+  return false;
+}
+
+bool menu_round_side_arc(GSize display, int16_t radius, int16_t top, int16_t bottom, bool right,
+                         const MenuRoundArcObstacles *obstacles, int32_t *angle_start,
+                         int32_t *angle_end) {
+  const int32_t middle_y = display.h / 2;
+  int32_t up_end = prv_side_elevation(radius, top - middle_y);
+  int32_t down_end = prv_side_elevation(radius, bottom - middle_y);
+  // It grows from here, so nothing beyond an obstacle is part of it
+  const int32_t anchor = PBL_CLAMP(0, down_end, up_end);
+  if (obstacles) {
+    const int16_t clearance = obstacles->clearance;
+    const SideArc arc = {
+      .display = display,
+      .radius = radius,
+      .right = right,
+      .clearance_sq = (int64_t)clearance * ARC_SUB * clearance * ARC_SUB,
+    };
+    for (uint16_t i = 0; i < obstacles->num_boxes; i++) {
+      int32_t lo;
+      int32_t hi;
+      if (prv_arc_box_conflict(&arc, clearance, obstacles->boxes[i], &lo, &hi)) {
+        if (hi > anchor) {
+          up_end = PBL_MIN(up_end, PBL_MAX(lo, anchor));
+        }
+        if (lo < anchor) {
+          down_end = PBL_MAX(down_end, PBL_MIN(hi, anchor));
+        }
+      }
+    }
+    for (uint16_t i = 0; i < obstacles->num_holds; i++) {
+      const MenuRoundArcHold *hold = &obstacles->holds[i];
+      const int32_t at = prv_clockwise_to_side(hold->angle, right);
+      const int32_t slack =
+          prv_arc_angle(radius, (int32_t)hold->distance * MENU_ROUND_ARC_HOLD_SPEED);
+      if (at >= anchor) {
+        up_end = PBL_MIN(up_end, PBL_MAX(at + slack, anchor));
+      } else {
+        down_end = PBL_MAX(down_end, PBL_MIN(at - slack, anchor));
+      }
+    }
+  }
+  if (up_end <= down_end) {
+    return false;
+  }
+  // Clockwise, the right side runs down and the left one up
+  *angle_start = prv_side_to_clockwise(right ? up_end : down_end, right);
+  *angle_end = prv_side_to_clockwise(right ? down_end : up_end, right);
+  return true;
+}
+
 static int32_t prv_lerp(int32_t from, int32_t to, int32_t progress) {
   return from + (((to - from) * progress) / 1000);
 }
