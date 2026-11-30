@@ -25,10 +25,7 @@
 #include <applib/touch_service.h>
 #include <applib/ui/layer.h>
 #include <applib/ui/vibes.h>
-#include <applib/ui/window_manager.h>
-#include <applib/ui/window_stack.h>
 #include <kernel/ui/kernel_ui.h>
-#include <kernel/ui/modals/modal_manager.h>
 #include <resource/resource_ids.auto.h>
 #include <syscall/syscall.h>
 
@@ -47,6 +44,8 @@
 #define KB_SUPPORTED 1
 #define KB_HAS_WORDS 1
 #define KB_ROUND     PBL_ROUND
+// The firmware hosts the keyboard layer in windows of its own, so has no keyboard window
+#define KB_WINDOW 0
 
 #define kb_alloc(size) applib_malloc(size)
 #define kb_free(ptr)   applib_free(ptr)
@@ -54,24 +53,6 @@
 //! The word list is a system resource
 static inline size_t kb_data_read(uint32_t offset, void *buffer, size_t size) {
   return sys_resource_load_range(SYSTEM_APP, RESOURCE_ID_KB_WORDS, offset, buffer, size);
-}
-
-// The keyboard is shown as the voice window is: over the notification, whichever task runs it
-static inline WindowStack *kb_window_stack(void) {
-  return window_manager_get_window_stack(ModalPriorityVoice);
-}
-
-static inline void kb_window_set_handlers(Window *window, WindowHandlers handlers) {
-  window_set_window_handlers_by_value(window, handlers);
-}
-
-static inline void kb_window_push(Window *window) {
-  window_stack_push(kb_window_stack(), window, true);
-}
-
-static inline void kb_window_remove(Window *window) {
-  // Animated only when it is what the person is looking at
-  window_stack_remove(window, window_stack_get_top_window(kb_window_stack()) == window);
 }
 
 static inline bool kb_touch_is_wake_only(const TouchEvent *event) {
