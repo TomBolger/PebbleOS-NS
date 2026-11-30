@@ -168,36 +168,45 @@ static bool prv_follows_in_stack(const NotificationShade *shade, uint16_t index,
   return false;
 }
 
-static bool prv_is_stack_open(const NotificationShade *shade, uint32_t key) {
+static bool prv_is_stack_toggled(const NotificationShade *shade, uint32_t key) {
   for (int i = 0; i < NOTIFICATION_SHADE_MAX_OPEN_STACKS; i++) {
-    if (shade->open_stacks[i] == key) {
+    if (shade->toggled_stacks[i] == key) {
       return true;
     }
   }
   return false;
 }
 
-static void prv_set_stack_open(NotificationShade *shade, uint32_t key, bool open) {
+static bool prv_is_stack_open(const NotificationShade *shade, uint32_t key) {
+  return prv_is_stack_toggled(shade, key) != shade->stacks_start_open;
+}
+
+// Bounded: the stack toggled longest ago goes back to how stacks start.
+static void prv_set_stack_toggled(NotificationShade *shade, uint32_t key, bool toggled) {
   for (int i = 0; i < NOTIFICATION_SHADE_MAX_OPEN_STACKS; i++) {
-    if (shade->open_stacks[i] == key) {
-      if (!open) {
-        shade->open_stacks[i] = 0;
+    if (shade->toggled_stacks[i] == key) {
+      if (!toggled) {
+        shade->toggled_stacks[i] = 0;
       }
       return;
     }
   }
-  if (!open) {
+  if (!toggled) {
     return;
   }
   for (int i = 0; i < NOTIFICATION_SHADE_MAX_OPEN_STACKS; i++) {
-    if (shade->open_stacks[i] == 0) {
-      shade->open_stacks[i] = key;
+    if (shade->toggled_stacks[i] == 0) {
+      shade->toggled_stacks[i] = key;
       return;
     }
   }
-  memmove(&shade->open_stacks[0], &shade->open_stacks[1],
-          (NOTIFICATION_SHADE_MAX_OPEN_STACKS - 1) * sizeof(shade->open_stacks[0]));
-  shade->open_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS - 1] = key;
+  memmove(&shade->toggled_stacks[0], &shade->toggled_stacks[1],
+          (NOTIFICATION_SHADE_MAX_OPEN_STACKS - 1) * sizeof(shade->toggled_stacks[0]));
+  shade->toggled_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS - 1] = key;
+}
+
+static void prv_set_stack_open(NotificationShade *shade, uint32_t key, bool open) {
+  prv_set_stack_toggled(shade, key, open != shade->stacks_start_open);
 }
 
 static bool prv_group_open(const NotificationShade *shade, uint8_t group) {
@@ -371,17 +380,48 @@ uint16_t notification_shade_rows_folded_by(NotificationShade *shade, uint16_t in
   }
   const uint16_t before = shade->num_rows;
   const uint8_t collapsed = shade->collapsed_groups;
-  uint32_t open_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS];
-  memcpy(open_stacks, shade->open_stacks, sizeof(open_stacks));
+  uint32_t toggled_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS];
+  memcpy(toggled_stacks, shade->toggled_stacks, sizeof(toggled_stacks));
   if (!prv_flip_row(shade, index)) {
     return 0;
   }
   notification_shade_rebuild(shade);
   const uint16_t after = shade->num_rows;
   shade->collapsed_groups = collapsed;
-  memcpy(shade->open_stacks, open_stacks, sizeof(open_stacks));
+  memcpy(shade->toggled_stacks, toggled_stacks, sizeof(toggled_stacks));
   notification_shade_rebuild(shade);
   return (before > after) ? (before - after) : 0;
+}
+
+bool notification_shade_forget_emptied(NotificationShade *shade) {
+  if (!shade->stacks_start_open) {
+    return false;
+  }
+  bool forgot = false;
+  if (shade->sections) {
+    for (uint8_t group = 0; group < NotificationShadeGroupCount; group++) {
+      if ((shade->collapsed_groups & (1 << group)) &&
+          (prv_count_in_group(shade, group, true) == 0)) {
+        shade->collapsed_groups &= ~(1 << group);
+        forgot = true;
+      }
+    }
+  }
+  for (int i = 0; i < NOTIFICATION_SHADE_MAX_OPEN_STACKS; i++) {
+    const uint32_t key = shade->toggled_stacks[i];
+    if (key == 0) {
+      continue;
+    }
+    bool held = false;
+    for (uint16_t e = 0; (e < shade->num_entries) && !held; e++) {
+      held = (shade->entries[e].stack_key == key);
+    }
+    if (!held) {
+      shade->toggled_stacks[i] = 0;
+      forgot = true;
+    }
+  }
+  return forgot;
 }
 
 const char *notification_shade_group_name(uint8_t group) {
