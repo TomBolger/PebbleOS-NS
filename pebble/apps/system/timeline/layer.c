@@ -1668,9 +1668,6 @@ static void prv_draw_round_flip(GContext *ctx, const GRect *layer_bounds, const 
     if (!on_right) {
       circle_center.x = layer_bounds->size.w - circle_center.x;
     }
-    // Add half the final sidebar width to the radius so we see a bounce-back effect at the end
-    const TimelineLayerStyle *style = prv_get_style();
-    circle_radius += style->sidebar_width / 2;
     graphics_fill_radial_internal(ctx, circle_center, circle_radius, outer_radius, 0,
                                   TRIG_MAX_ANGLE);
   }
@@ -1733,16 +1730,18 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
   const GRect sidebar_rect = GRect(sidebar_x, 0, sidebar_width, bounds->size.h);
   graphics_context_set_fill_color(ctx, timeline_layer->sidebar_color);
 
-  // On round displays, draw the compact list's arc, notch included, or the round flip effect if
-  // we're animating the intro or exit and then return early so we don't draw the arrow notch
+  const TimelineLayerStyle *style = prv_get_style();
+  // On round displays, draw the compact list's arc, notch included, or the round flip effect while
+  // the intro or exit has the sidebar wider than it rests. The flip's edge runs through where the
+  // sidebar's is on the middle row, so the notch cut there stays put through the intro and rides
+  // the edge out on exit.
 #if PBL_ROUND
   if (timeline_layer->compact) {
     prv_draw_list_arc(ctx, bounds, sidebar_width, timeline_layer_sidebar_is_on_right());
     return;
-  } else if (timeline_layer->animating_intro_or_exit) {
+  } else if (timeline_layer->animating_intro_or_exit && sidebar_width > style->sidebar_width) {
     prv_draw_round_flip(ctx, bounds, bounds->size.w - sidebar_width,
                         timeline_layer_sidebar_is_on_right());
-    return;
   } else {
     graphics_fill_rect(ctx, &sidebar_rect);
   }
@@ -1754,7 +1753,6 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
 #if PBL_ROUND
   arrow_base_x += sidebar_on_right ? -1 : 1;
 #endif
-  const TimelineLayerStyle *style = prv_get_style();
   const GSize arrow_size = style->sidebar_arrow_size;
   int16_t arrow_base_center_y = PBL_IF_RECT_ELSE(16, bounds->size.h / 2);
 #if PBL_RECT
