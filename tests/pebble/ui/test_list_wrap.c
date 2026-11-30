@@ -68,15 +68,18 @@ static void prv_stopped(ListWrap *wrap, void *context) {
   cl_assert_equal_p(wrap->animation, nullptr);
 }
 
-void test_list_wrap__a_list_that_fits_bounces(void) {
+void test_list_wrap__a_short_list_bounces(void) {
   // A list resting in one place whatever is selected is drawn once, where it rests, and only its
   // highlight moves
   const ListWrapLaps laps = list_wrap_bounce(ROW_H, ROW_H);
   cl_assert(list_wrap_bounces(laps));
   cl_assert_equal_i(laps.from_shift, 0);
   cl_assert_equal_i(laps.loop, 0);
-  // From where something else left it, it settles where it rests with the same curve
+  // One that rests a little differently with the other end selected, or that something else left
+  // elsewhere, glides from there to where it rests with the same curve
   cl_assert_equal_i(list_wrap_bounce(ROW_H - 12, ROW_H).from_shift, -12);
+  cl_assert(list_wrap_bounces(list_wrap_bounce(-ROW_H, ROW_H)));
+  cl_assert_equal_i(list_wrap_bounce(-ROW_H, ROW_H).from_shift, -2 * ROW_H);
   // A wrap round the loop is never a bounce
   cl_assert(
       !list_wrap_bounces(list_wrap_laps(true, FRAME_H, LONG_CONTENT_H, LONG_BOTTOM, LONG_TOP)));
