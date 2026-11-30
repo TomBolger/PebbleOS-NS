@@ -168,9 +168,9 @@ components:
     path: pebble_keyboard/pebble-keyboard
     supplier: Tom Bolger
     description: On-screen touch keyboard, built into the firmware for the Keyboard reply
-    commit: 778fda019616702892a3512d3ba1fcc0538ac144
+    commit: dbd743b8f32ec87f14e75c327f445634ff8298f9
     license: Apache-2.0
-    purl: pkg:github/TomBolger/pebble-keyboard@778fda019616702892a3512d3ba1fcc0538ac144
+    purl: pkg:github/TomBolger/pebble-keyboard@dbd743b8f32ec87f14e75c327f445634ff8298f9
     url: https://github.com/TomBolger/pebble-keyboard
 
   - name: pebble-keyboard-words
@@ -178,7 +178,7 @@ components:
     type: data
     supplier: Robyn Speer et al.
     description: English word list of the keyboard, built from the wordfreq package, a system resource
-    commit: 778fda019616702892a3512d3ba1fcc0538ac144
+    commit: dbd743b8f32ec87f14e75c327f445634ff8298f9
     license: CC-BY-SA-4.0
     url: https://github.com/rspeer/wordfreq
 
