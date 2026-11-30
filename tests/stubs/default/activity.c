@@ -39,6 +39,21 @@ void PBL_WEAK activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_we
                                               int32_t value) {
 }
 
+void PBL_WEAK activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago,
+                                                     int32_t value, ActivityMetricSetMode mode) {
+}
+
+void PBL_WEAK activity_set_phone_day(const ActivityPhoneDay *day) {
+}
+
+bool PBL_WEAK activity_phone_day_is_manual(int days_ago, bool sleep) {
+  return false;
+}
+
+bool PBL_WEAK activity_get_phone_last_night(time_t *start_utc, time_t *end_utc) {
+  return false;
+}
+
 bool PBL_WEAK activity_prefs_tracking_is_enabled(void) {
   return false;
 }
