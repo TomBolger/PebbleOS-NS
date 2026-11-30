@@ -911,11 +911,16 @@ static void prv_set_phone_movement(const ActivityPhoneDay *day) {
 }
 
 //! Whether the watch has sleep for a night before today
-static bool prv_watch_has_night(struct pbl_settings_file *file, int days_ago) {
+static bool prv_watch_has_night(struct pbl_settings_file *file, uint16_t night) {
+  // The history's index 0 is the last day tracking ran
+  const int index = activity_private_state()->cur_day_index - night;
+  if (index <= 0 || index >= ACTIVITY_HISTORY_DAYS) {
+    return index <= 0;
+  }
   const ActivitySettingsKey key = ActivitySettingsKeySleepTotalMinutesHistory;
   ActivitySettingsValueHistory history = {};
   pbl_settings_get(file, &key, sizeof(key), &history, sizeof(history));
-  return history.values[days_ago] > 0;
+  return history.values[index] > 0;
 }
 
 void activity_set_phone_day(const ActivityPhoneDay *day) {
@@ -969,7 +974,7 @@ void activity_set_phone_day(const ActivityPhoneDay *day) {
         state->phone_night = record;
       }
     } else if ((day->flags & ACTIVITY_PHONE_DAY_SLEEP) && day->days_ago > 0 && !kept_manual_sleep &&
-               !prv_watch_has_night(file, day->days_ago)) {
+               !prv_watch_has_night(file, night)) {
       // A night the watch has no sleep for, such as one it was not worn or kept for
       prv_keep_night_spans(file, night, &spans);
       set_metrics = true;
