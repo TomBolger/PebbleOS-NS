@@ -1412,3 +1412,59 @@ void test_window_stack__push_after_finished_transition(void) {
   cl_assert_equal_i(fake_animation_finished_animation_calls(), 0);
   cl_assert(animation_is_scheduled(fake_animation_get_next_animation(first)));
 }
+
+// The last window of a modal stack transitions to the window it uncovers on a lower stack, as the
+// push transitioned from it
+void test_window_stack__modal_pop_transitions_to_lower_stack(void) {
+  Window *lower = window_create();
+  Window *upper = window_create();
+  window_set_window_handlers(upper, &(WindowHandlers){.unload = prv_window_unload});
+  WindowStack *lower_stack = modal_manager_get_window_stack(ModalPriorityNotification);
+  WindowStack *upper_stack = modal_manager_get_window_stack(ModalPriorityVoice);
+
+  window_stack_push(lower_stack, lower, true);
+  window_stack_push(upper_stack, upper, true);
+  modal_manager_event_loop_upkeep();
+  cl_assert_equal_i(lower->on_screen, false);
+  cl_assert_equal_i(upper->on_screen, true);
+
+  window_stack_remove(upper, true);
+
+  WindowTransitioningContext *context = &lower_stack->transition_context;
+  cl_assert_equal_p(context->implementation, window_transition_get_default_pop_implementation());
+  cl_assert_equal_p(context->window_to, lower);
+  cl_assert_equal_p(context->window_from, nullptr);
+  cl_assert(animation_is_scheduled(context->animation));
+  cl_assert_equal_i(lower->on_screen, true);
+  cl_assert_equal_i(window_stack_count(upper_stack), 0);
+  cl_assert_equal_i(s_unload_count, 1);
+
+  window_stack_remove(lower, false);
+  window_destroy(lower);
+  // The modal manager keeps what it last saw, which the next test starts from
+  modal_manager_event_loop_upkeep();
+}
+
+// Down to a discreet modal, as to the app, the compositor transitions and the window stacks do not
+void test_window_stack__modal_pop_to_discreet_leaves_it_to_compositor(void) {
+  Window *discreet = window_create();
+  Window *upper = window_create();
+  WindowStack *discreet_stack = modal_manager_get_window_stack(ModalPriorityDiscreet);
+  WindowStack *upper_stack = modal_manager_get_window_stack(ModalPriorityGeneric);
+
+  window_stack_push(discreet_stack, discreet, false);
+  window_stack_push(upper_stack, upper, true);
+  modal_manager_event_loop_upkeep();
+  const WindowTransitioningContext discreet_context = discreet_stack->transition_context;
+
+  window_stack_remove(upper, true);
+
+  cl_assert_equal_p(discreet_stack->transition_context.implementation,
+                    discreet_context.implementation);
+  cl_assert_equal_p(discreet_stack->transition_context.animation, discreet_context.animation);
+
+  window_stack_remove(discreet, false);
+  window_destroy(discreet);
+  window_destroy(upper);
+  modal_manager_event_loop_upkeep();
+}
