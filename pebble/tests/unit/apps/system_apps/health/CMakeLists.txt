@@ -370,6 +370,15 @@ pebble_unit_test(test_health_orbit_layout
   PLATFORMS gabbro
 )
 
+pebble_unit_test(test_health_orbit_layout_rect
+  SOURCES
+    pebble/src/applib/graphics/gtypes.c
+    pebble/src/applib/ui/menu_layer_round.c
+    pebble/src/apps/system/health/orbit_layout.c
+    pebble/src/apps/system/health/orbit_layout_rect.c
+  PLATFORMS emery
+)
+
 pebble_unit_test(test_health_orbit_view
   MODULES resources graphics_bitdepth gdraw text_render png time
   SOURCES

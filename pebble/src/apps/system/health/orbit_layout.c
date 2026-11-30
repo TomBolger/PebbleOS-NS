@@ -6,6 +6,12 @@
 #include <pbl/util/math.h>
 #include <pbl/util/trig.h>
 
+#if PBL_ROUND
+//! \a num / \a den rounded to the nearest integer
+static int32_t prv_round_div(int64_t num, int64_t den) {
+  return (int32_t)((num >= 0) ? ((num + den / 2) / den) : -((-num + den / 2) / den));
+}
+
 //! The sidebar's circle as a TimelineListArc, with text keeping inside a ring whose inside is
 //! \a inner_radius from the middle of the display
 static TimelineListArc prv_arc(GSize display, int16_t inner_radius) {
@@ -15,11 +21,6 @@ static TimelineListArc prv_arc(GSize display, int16_t inner_radius) {
     .center_inset = HEALTH_ORBIT_CENTER_INSET,
     .radius = HEALTH_ORBIT_RADIUS,
   };
-}
-
-//! \a num / \a den rounded to the nearest integer
-static int32_t prv_round_div(int64_t num, int64_t den) {
-  return (int32_t)((num >= 0) ? ((num + den / 2) / den) : -((-num + den / 2) / den));
 }
 
 TimelineListSidebar health_orbit_sidebar(GSize display, int16_t notch_width) {
@@ -76,13 +77,7 @@ GPoint health_orbit_bubble_center(GSize display, int16_t offset, int32_t turn) {
 }
 
 int16_t health_orbit_wrap_offset(int16_t offset) {
-  int16_t wrapped = offset % HEALTH_ORBIT_LENGTH;
-  if (wrapped > HEALTH_ORBIT_LENGTH / 2) {
-    wrapped -= HEALTH_ORBIT_LENGTH;
-  } else if (wrapped <= -HEALTH_ORBIT_LENGTH / 2) {
-    wrapped += HEALTH_ORBIT_LENGTH;
-  }
-  return wrapped;
+  return health_orbit_wrap_offset_in(offset, HEALTH_ORBIT_LENGTH);
 }
 
 int32_t health_orbit_sidebar_reach(GSize display) {
@@ -141,6 +136,41 @@ void health_orbit_ring_angles(GSize display, int16_t outer_radius, int16_t thick
   *end_out = TRIG_MAX_ANGLE + top;
 }
 
+//! The frame a round menu insets a pill \a height tall centered on \a center_y from
+static GRect prv_frame(GSize display, int16_t center_y, int16_t height) {
+  const int16_t frame_h = height + 2 * MENU_ROUND_PILL_INSET_Y;
+  return GRect(0, center_y - frame_h / 2, display.w, frame_h);
+}
+
+bool health_orbit_pill(GSize display, int16_t center_y, int16_t height, MenuRoundShape *pill) {
+  const GRect frame = prv_frame(display, center_y, height);
+  return menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, frame.size.h, 0, pill);
+}
+
+GPoint health_orbit_workout_button_center(GSize display, bool down) {
+  const int16_t y =
+      down ? display.h - HEALTH_WORKOUT_BUTTON_ICON_MARGIN - HEALTH_WORKOUT_BUTTON_ICON_HEIGHT / 2
+           : display.h / 2;
+  // In half pixels from the middle of the display, on a circle keeping the gap from the bezel
+  const int32_t distance =
+      2 * (display.w / 2 - HEALTH_WORKOUT_BUTTON_BEZEL_GAP - HEALTH_WORKOUT_BUTTON_RADIUS);
+  const int32_t dy = 2 * y - (display.h - 1);
+  const int32_t dx = integer_sqrt(distance * distance - dy * dy);
+  return GPoint(prv_round_div(display.w - 1 + dx, 2), y);
+}
+
+#endif
+
+int16_t health_orbit_wrap_offset_in(int16_t offset, int16_t length) {
+  int16_t wrapped = offset % length;
+  if (wrapped > length / 2) {
+    wrapped -= length;
+  } else if (wrapped <= -length / 2) {
+    wrapped += length;
+  }
+  return wrapped;
+}
+
 int32_t health_orbit_ring_sweep(int32_t start, int32_t end, int32_t value, int32_t full) {
   if (full <= 0 || value <= 0) {
     return 0;
@@ -170,43 +200,19 @@ int16_t health_orbit_week_row_center_y(int index) {
   return HEALTH_WEEK_ROW_TOP + index * HEALTH_WEEK_ROW_PITCH + HEALTH_WEEK_ROW_PITCH / 2;
 }
 
-//! The frame a round menu insets a pill \a height tall centered on \a center_y from
-static GRect prv_frame(GSize display, int16_t center_y, int16_t height) {
-  const int16_t frame_h = height + 2 * MENU_ROUND_PILL_INSET_Y;
-  return GRect(0, center_y - frame_h / 2, display.w, frame_h);
-}
-
-//! A round menu's pill \a height tall centered on \a center_y
-static bool prv_pill(GSize display, int16_t center_y, int16_t height, MenuRoundShape *pill) {
-  const GRect frame = prv_frame(display, center_y, height);
-  return menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, frame.size.h, 0, pill);
-}
-
 bool health_orbit_week_row(GSize display, int index, MenuRoundShape *pill) {
   return health_orbit_week_row_scrolled(display, index, 0, pill);
 }
 
 bool health_orbit_week_row_scrolled(GSize display, int index, int16_t scroll,
                                     MenuRoundShape *pill) {
-  return prv_pill(display, health_orbit_week_row_center_y(index) - scroll, HEALTH_WEEK_ROW_HEIGHT,
-                  pill);
+  return health_orbit_pill(display, health_orbit_week_row_center_y(index) - scroll,
+                           HEALTH_WEEK_ROW_HEIGHT, pill);
 }
 
 int health_orbit_week_top_day(int selected, int num_days) {
   return menu_round_list_scroll(PBL_MAX(selected, 0), PBL_MAX(num_days, 0), 1,
                                 HEALTH_WEEK_EDGE_ROWS);
-}
-
-GPoint health_orbit_workout_button_center(GSize display, bool down) {
-  const int16_t y =
-      down ? display.h - HEALTH_WORKOUT_BUTTON_ICON_MARGIN - HEALTH_WORKOUT_BUTTON_ICON_HEIGHT / 2
-           : display.h / 2;
-  // In half pixels from the middle of the display, on a circle keeping the gap from the bezel
-  const int32_t distance =
-      2 * (display.w / 2 - HEALTH_WORKOUT_BUTTON_BEZEL_GAP - HEALTH_WORKOUT_BUTTON_RADIUS);
-  const int32_t dy = 2 * y - (display.h - 1);
-  const int32_t dx = integer_sqrt(distance * distance - dy * dy);
-  return GPoint(prv_round_div(display.w - 1 + dx, 2), y);
 }
 
 //! Rightmost end of \a pill that keeps the rows' gap between its round end and the bubble of the
@@ -269,7 +275,8 @@ int16_t health_orbit_swap(int sections_below) {
 }
 
 GRect health_orbit_kind_row_frame(GSize display, int index) {
-  return prv_frame(display, prv_kind_row_center_y(index), HEALTH_WORKOUT_KIND_ROW_HEIGHT);
+  const int16_t frame_h = HEALTH_WORKOUT_KIND_ROW_HEIGHT + 2 * MENU_ROUND_PILL_INSET_Y;
+  return GRect(0, prv_kind_row_center_y(index) - frame_h / 2, display.w, frame_h);
 }
 
 bool health_orbit_list_row(GSize display, HealthOrbitList list, int index, MenuRoundShape *pill) {
@@ -279,7 +286,8 @@ bool health_orbit_list_row(GSize display, HealthOrbitList list, int index, MenuR
   }
   switch (list) {
     case HealthOrbitListWorkoutKinds:
-      return prv_pill(display, prv_kind_row_center_y(index), HEALTH_WORKOUT_KIND_ROW_HEIGHT, pill);
+      return health_orbit_pill(display, prv_kind_row_center_y(index),
+                               HEALTH_WORKOUT_KIND_ROW_HEIGHT, pill);
     case HealthOrbitListWorkout: {
       // The week's row, narrowed to the column all the rows share
       const bool fits = health_orbit_week_row(display, index + HEALTH_WORKOUT_FIRST_ROW, pill);
