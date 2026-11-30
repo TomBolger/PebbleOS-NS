@@ -9,8 +9,9 @@
 //! edge, as if it were a loop; Up past the first row is the mirror. The list is drawn twice
 //! meanwhile: the lap it lands on, resting where it does once the wrap is done and shifted from
 //! there, and the lap it leaves, a loop's length behind it. Both move in one step, with the
-//! curve and duration of the round lists' steps. A list that fits in its frame, resting in one
-//! place whatever is selected, does not go round: its highlight bounces straight to the other end.
+//! curve and duration of the round lists' steps. A list no longer than its frame does not go
+//! round: its highlight bounces straight to the other end, the rows gliding with it to where they
+//! rest.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,9 +36,9 @@ typedef struct ListWrapLaps {
 ListWrapLaps list_wrap_laps(bool down, int16_t frame_h, int16_t content_h, int16_t from_offset,
                             int16_t to_offset);
 
-//! Where a list that fits in its frame is drawn as its selection bounces to the other end: once,
+//! Where a list no longer than its frame is drawn as its selection bounces to the other end: once,
 //! moving only from the scroll offset \a from_offset, where it is as the bounce starts, to
-//! \a to_offset, where it rests, which are the same unless something else was moving it
+//! \a to_offset, where it rests with the row at the other end selected
 ListWrapLaps list_wrap_bounce(int16_t from_offset, int16_t to_offset);
 
 //! Whether \a laps are those of a bounce, see list_wrap_bounce()
