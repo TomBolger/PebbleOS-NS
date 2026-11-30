@@ -1323,7 +1323,7 @@ void menu_layer_update_proc(Layer *scroll_content_layer, GContext *ctx) {
     wrap->lap_shift = 0;
     if (menu_layer->round_banner) {
       // Each lap's banner, wherever its lap takes it
-      for (unsigned i = 0; i < PBL_ARRAY_SIZE(shifts); i++) {
+      for (unsigned i = 0; i < num_laps; i++) {
         prv_draw_round_banner(render_iter, shifts[i]);
       }
     }
