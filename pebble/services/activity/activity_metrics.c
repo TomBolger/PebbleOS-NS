@@ -151,16 +151,18 @@ void activity_metrics_prv_get_metric_info(ActivityMetric metric, ActivityMetricI
 // Set the value of a given metric on a day of the history.
 // Today's cached value is only overridden when `force` is true or the new value is higher than the
 // current one. Historical values are overridden with any value, or only a higher one when
-// `raise_past` is true.
-static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, bool force,
+// `raise_past` is true. Returns true if the value changed.
+static bool prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, bool force,
                            bool raise_past) {
   // Also while tracking is stopped, as on the charger: the phone sends a day once
   if (!activity_is_initialized()) {
-    return;
+    return false;
   }
 
   ActivityState *state = activity_private_state();
   pbl_mutex_lock(&state->mutex, PBL_FOREVER);
+  bool current_value_updated = false;
+  bool past_value_updated = false;
 
   // The history is shifted at the first minute of a day tracking runs: until then its index 0 is
   // the last day it ran
@@ -185,8 +187,6 @@ static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, b
   ActivityMetricInfo m_info = {};
   activity_metrics_prv_get_metric_info(metric, &m_info);
 
-  bool current_value_updated = false;
-
   if (days_ago == 0) {
     // Update our cached copy of the value when forced, or if it is larger than what we have
     if (m_info.value_p && (force || value > (int32_t)*m_info.value_p)) {
@@ -210,8 +210,8 @@ static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, b
     if (raise_past ? value > stored : value != stored) {
       history.values[days_ago] = value;
 
-      pbl_settings_set(file, &m_info.settings_key, sizeof(m_info.settings_key), &history,
-                       sizeof(history));
+      past_value_updated = pbl_settings_set(file, &m_info.settings_key, sizeof(m_info.settings_key),
+                                            &history, sizeof(history)) >= 0;
     }
     activity_private_settings_close(file);
   }
@@ -240,6 +240,7 @@ static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, b
 
 unlock:
   pbl_mutex_unlock(&state->mutex);
+  return current_value_updated || past_value_updated;
 }
 
 static int prv_days_ago(enum pbl_weekday wday) {
@@ -254,9 +255,9 @@ void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday wda
   prv_set_metric(metric, prv_days_ago(wday), value, false /* force */, false /* raise_past */);
 }
 
-void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+bool activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
                                             ActivityMetricSetMode mode) {
-  prv_set_metric(metric, days_ago, value, false /* force */, mode == ActivityMetricSetRaise);
+  return prv_set_metric(metric, days_ago, value, false /* force */, mode == ActivityMetricSetRaise);
 }
 
 // ----------------------------------------------------------------------------------------------

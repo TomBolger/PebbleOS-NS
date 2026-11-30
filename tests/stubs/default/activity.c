@@ -39,11 +39,13 @@ void PBL_WEAK activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_we
                                               int32_t value) {
 }
 
-void PBL_WEAK activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago,
+bool PBL_WEAK activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago,
                                                      int32_t value, ActivityMetricSetMode mode) {
+  return false;
 }
 
-void PBL_WEAK activity_set_phone_day(const ActivityPhoneDay *day) {
+ActivityPhoneDayResult PBL_WEAK activity_set_phone_day(const ActivityPhoneDay *day) {
+  return ActivityPhoneDayTaken;
 }
 
 bool PBL_WEAK activity_phone_day_is_manual(int days_ago, bool sleep) {
