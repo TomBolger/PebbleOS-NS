@@ -17,9 +17,9 @@
 #include <pbl/util/string.h>
 #include <pbl/util/units.h>
 
-static uint32_t prv_hash(const char *text) {
-  // FNV-1a
-  uint32_t hash = 2166136261u;
+//! FNV-1a of \a text, from \a basis
+static uint32_t prv_hash(const char *text, uint32_t basis) {
+  uint32_t hash = basis;
   while (*text) {
     hash = (hash ^ (uint8_t)*text++) * 16777619u;
   }
@@ -32,13 +32,21 @@ static const char *prv_trimmed(char *text) {
   return PBL_IS_EMPTY_STRING(start) ? nullptr : start;
 }
 
-// The key a notification is stacked by when the phone doesn't say: its app, or its sender
-// (Android only, as with Group by Sender).
+// Apps and senders hash from bases of their own, so that an app and a sender of the same name
+// don't stack together.
+#define APP_HASH_BASIS    2166136261u
+#define SENDER_HASH_BASIS (2166136261u ^ 0x5e4de7u)
+
+// The key a notification is stacked by when the phone doesn't say: its app, else its sender
+// (Android only, as with Group by Sender). Under Group by App that is a notification that names no
+// app, as the stock Core app sends them.
 static uint32_t prv_fallback_stack_key(const NotificationShade *shade, const TimelineItem *item,
                                        char *app_name, char *sender, char *title) {
   if (shade->group_by_app) {
     const char *app = prv_trimmed(app_name);
-    return app ? prv_hash(app) : 0;
+    if (app) {
+      return prv_hash(app, APP_HASH_BASIS);
+    }
   }
   static const Uuid s_android_notifications_source = UUID_NOTIFICATIONS_DATA_SOURCE;
   if (!shade->group_by_sender || (item->header.timestamp < shade->grouping_cutoff) ||
@@ -57,7 +65,7 @@ static uint32_t prv_fallback_stack_key(const NotificationShade *shade, const Tim
     }
   }
   const char *key = prv_trimmed(from);
-  return key ? prv_hash(key) : 0;
+  return key ? prv_hash(key, SENDER_HASH_BASIS) : 0;
 }
 
 void notification_shade_add_item(NotificationShade *shade, const TimelineItem *item, char *app_name,
@@ -103,11 +111,13 @@ void notification_shade_init_with_prefs(NotificationShade *shade) {
 #else
   const bool group_by_app = grouping && alerts_preferences_get_notification_group_by_app();
   const NotificationGroupingRange range = alerts_preferences_get_notification_grouping_range();
+  // Group by App stacks notifications that name no app by sender, whatever their age: the stock
+  // Core app names none on Android. The range is Group by Sender's.
   const bool group_by_sender =
-      grouping && !group_by_app && (range != NotificationGroupingRange_Never);
-  if (range == NotificationGroupingRange_OneDay) {
+      grouping && (group_by_app || (range != NotificationGroupingRange_Never));
+  if (!group_by_app && (range == NotificationGroupingRange_OneDay)) {
     window = PBL_SEC_PER_DAY;
-  } else if (range == NotificationGroupingRange_OneWeek) {
+  } else if (!group_by_app && (range == NotificationGroupingRange_OneWeek)) {
     window = 7 * PBL_SEC_PER_DAY;
   }
   // Only a phone mirroring its shade files notifications in sections
