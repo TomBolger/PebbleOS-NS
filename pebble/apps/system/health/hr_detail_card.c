@@ -15,6 +15,7 @@
 #include <applib/app_malloc.h>
 #include <applib/fonts/codepoint.h>
 #include <applib/platform.h>
+#include <applib/ui/app_window_stack.h>
 #include <shell/system_theme.h>
 
 typedef struct HealthHrDetailCard {
@@ -156,4 +157,25 @@ void health_hr_detail_card_destroy(Window *window) {
   pbl_i18n_free_all(card_data);
   app_free(card_data);
   health_detail_card_destroy(card);
+}
+
+static void prv_unload_callback(Window *window) {
+  health_hr_detail_card_destroy(window);
+}
+
+void health_hr_detail_card_push(HealthData *health_data) {
+  // Only needed while the detail card builds its chart; with monitoring off there's none to show
+  uint8_t *minute_bpm = nullptr;
+  uint16_t num_minutes = 0;
+  if (activity_prefs_heart_rate_is_enabled()) {
+    minute_bpm = app_malloc_check(PBL_MIN_PER_DAY);
+    num_minutes = health_data_hr_get_today_bpm(minute_bpm);
+  }
+  const HealthHrChartData today = {.minute_bpm = minute_bpm, .num_minutes = num_minutes};
+  Window *window = health_hr_detail_card_create(health_data, &today);
+  app_free(minute_bpm);
+  window_set_window_handlers(window, &(WindowHandlers){
+                                       .unload = prv_unload_callback,
+                                     });
+  app_window_stack_push(window, true);
 }
