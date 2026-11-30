@@ -292,9 +292,14 @@ bool activity_get_minute_steps(uint8_t *steps, uint32_t num_minutes, time_t utc_
 //! When the deep sleep of the nights came, in minutes of their sleep, whether or not the health
 //! data has sleep for them: last night's from 23:48 to 6:40, 6h 52m of sleep with 1h 40m of it
 //! deep at 0:40, 2:30 and 4:10
+//! A night before those kept whose deep sleep the phone filled in, 0 for none
+static int s_phone_night;
+
 static void prv_night_deep_spans(int night, ActivitySleepDeepSpans *spans_out) {
   *spans_out = (ActivitySleepDeepSpans){};
-  if (night == 0) {
+  if (night > 0 && night == s_phone_night) {
+    *spans_out = (ActivitySleepDeepSpans){{{30, 60}, {200, 25}}};
+  } else if (night == 0) {
     *spans_out = (ActivitySleepDeepSpans){{{52, 45}, {162, 35}, {262, 20}}};
   } else if (night > 0 && night < DEEP_SLEEP_KEPT_NIGHTS) {
     *spans_out = (ActivitySleepDeepSpans){
@@ -348,6 +353,7 @@ static void prv_initialize(void) {
   s_num_pops = 0;
   s_workout_opens = 0;
   s_workout = (typeof(s_workout)){};
+  s_phone_night = 0;
   s_num_sessions = 0;
   s_minute_steps_reads = 0;
   s_slept_last_night = true;
