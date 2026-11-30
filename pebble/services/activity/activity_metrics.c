@@ -154,12 +154,20 @@ void activity_metrics_prv_get_metric_info(ActivityMetric metric, ActivityMetricI
 // `raise_past` is true.
 static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, bool force,
                            bool raise_past) {
-  if (!activity_tracking_on() || days_ago < 0 || days_ago >= ACTIVITY_HISTORY_DAYS) {
+  // Also while tracking is stopped, as on the charger: the phone sends a day once
+  if (!activity_is_initialized()) {
     return;
   }
 
   ActivityState *state = activity_private_state();
   pbl_mutex_lock(&state->mutex, PBL_FOREVER);
+
+  // The history is shifted at the first minute of a day tracking runs: until then its index 0 is
+  // the last day it ran
+  days_ago -= time_util_get_day(pbl_realtime()) - state->cur_day_index;
+  if (days_ago < 0 || days_ago >= ACTIVITY_HISTORY_DAYS) {
+    goto unlock;
+  }
 
   switch (metric) {
     case ActivityMetricActiveSeconds:
