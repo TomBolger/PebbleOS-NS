@@ -17,6 +17,7 @@
 #include <pebble/process_state/app_state/app_state.h>
 #include <pebble/services/compositor/compositor.h>
 #include <pebble/syscall/syscall.h>
+#include <pebble/ui/modals/modal_manager.h>
 
 // Private API
 ////////////////////////////////////
@@ -264,6 +265,12 @@ static Window *prv_remove_item(WindowStackItem *pop_item,
   bool is_app_window = window_manager_is_app_window(pop_item_window);
   PBL_LOG_DBG("(-) %s=%p <%s>", is_app_window ? "window" : "modal window", pop_item_window,
               window_get_debug_name(pop_item_window));
+
+  if (window_from && !window_to && !is_app_window) {
+    // The last window of a modal stack uncovers the top window of a lower one: transition to it,
+    // as the push transitioned from it. To an app or a discreet modal, the compositor transitions.
+    window_to = modal_manager_get_top_transition_window();
+  }
 
   // Only animate if the window was previously at the top of the stack and there's a
   // window we can transition to.
