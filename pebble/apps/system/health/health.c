@@ -5,6 +5,7 @@
 
 #include "card_view.h"
 #include "data.h"
+#include "orbit_layout.h"
 #include "orbit_view.h"
 
 #include <pbl/services/activity/activity.h>
@@ -33,13 +34,13 @@
 
 //! Main structure for application
 typedef struct HealthAppData {
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   HealthOrbitView *orbit_view;
 #else
   HealthCardView *health_card_view;
 #endif
   HealthData *health_data;
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   //! Whether the data was read in full as the app opened, so the update the event subscription
   //! asks for is not needed
   bool data_read;
@@ -47,7 +48,7 @@ typedef struct HealthAppData {
 } HealthAppData;
 
 static void prv_mark_dirty(HealthAppData *health_app_data) {
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   health_orbit_view_mark_dirty(health_app_data->orbit_view);
 #else
   health_card_view_mark_dirty(health_app_data->health_card_view);
@@ -64,7 +65,7 @@ static void prv_mark_dirty(HealthAppData *health_app_data) {
 static void prv_tick_timer_handler(struct pbl_tm *tick_time, TimeUnits units_changed) {
   HealthAppData *health_app_data = app_state_get_user_data();
   health_data_update_step_derived_metrics(health_app_data->health_data);
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   // A walk going on shades more of the steps rings
   health_data_update_walks(health_app_data->health_data);
 #endif
@@ -86,7 +87,7 @@ static void prv_health_service_event_handler(HealthEventType event, void *contex
   } else if (event == HealthEventHeartRateUpdate) {
     health_data_update_current_bpm(health_app_data->health_data);
   } else {
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
     if (event == HealthEventSignificantUpdate && health_app_data->data_read) {
       health_app_data->data_read = false;
       return;
@@ -161,13 +162,15 @@ static void prv_initialize(void) {
 
   health_app_data->health_data = health_data_create();
 
-#if PBL_ROUND
-  // The round view shows sleep and averages from its first frame, while it opens, so it reads them
+#if HEALTH_ORBIT_VIEW
+  // The orbit view shows sleep and averages from its first frame, while it opens, so it reads them
   // all before it is drawn rather than filling them in once it is open
   health_data_update(health_app_data->health_data);
   health_app_data->data_read = true;
+#if HEALTH_ORBIT_WORKOUT
   // It is the workout app's front end too
   workout_service_frontend_opened();
+#endif
   health_app_data->orbit_view = health_orbit_view_create(health_app_data->health_data);
   health_orbit_view_push(health_app_data->orbit_view);
 #else
@@ -198,9 +201,11 @@ static void prv_terminate(void) {
   health_service_set_heart_rate_sample_period(0 /* interval_s */);
 
   if (health_app_data) {
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
     health_orbit_view_destroy(health_app_data->orbit_view);
+#if HEALTH_ORBIT_WORKOUT
     workout_service_frontend_closed();
+#endif
 #else
     health_card_view_destroy(health_app_data->health_card_view);
 #endif
