@@ -35,6 +35,8 @@ static PBL_MUTEX_DEFINE(s_mutex);
 #define STEP_AVERAGE_KEY_SUFFIX  "_dailySteps"
 #define SLEEP_AVERAGE_KEY_SUFFIX "_sleepDuration"
 #define HR_ZONE_DATA_KEY_SUFFIX  "_heartRateZoneData"
+//! A day of the phone's history, keyed by its day index modulo the days kept, e.g. dayHistory_07
+#define DAY_HISTORY_KEY_PREFIX "dayHistory_"
 
 static const char *WEEKDAY_NAMES[] = {
   [PBL_SUNDAY] = "sunday",       [PBL_MONDAY] = "monday",     [PBL_TUESDAY] = "tuesday",
@@ -45,6 +47,7 @@ static const char *WEEKDAY_NAMES[] = {
 #define CURRENT_MOVEMENT_DATA_VERSION 1
 #define CURRENT_SLEEP_DATA_VERSION    1
 #define CURRENT_HR_ZONE_DATA_VERSION  1
+#define CURRENT_DAY_HISTORY_VERSION   1
 
 typedef struct PBL_PACKED MovementData {
   uint32_t version;
@@ -85,6 +88,32 @@ static_assert(offsetof(HeartRateZoneData, version) == 0,
 static_assert(sizeof(HeartRateZoneData) % sizeof(uint32_t) == 0,
               "HeartRateZoneData size is invalid");
 
+//! A day the phone keeps: its movement, and the night ending that day. A newer version may append
+//! fields
+typedef struct PBL_PACKED DayHistoryData {
+  uint32_t version;
+  //! UTC time of the day's local midnight
+  uint32_t day_start_utc;
+  //! ACTIVITY_PHONE_DAY_ flags
+  uint32_t flags;
+  uint32_t steps;
+  uint32_t active_kcalories;
+  uint32_t resting_kcalories;
+  uint32_t distance_meters;
+  uint32_t active_seconds;
+  uint32_t sleep_duration;
+  uint32_t deep_sleep_duration;
+  uint32_t sleep_start_utc;
+  uint32_t sleep_end_utc;
+  //! Deep sleep stretches, in minutes of the night's sleep, 0 long past the last
+  struct PBL_PACKED {
+    uint16_t start_min;
+    uint16_t length_min;
+  } deep_spans[ACTIVITY_SLEEP_DEEP_SPANS_MAX];
+} DayHistoryData;
+static_assert(offsetof(DayHistoryData, version) == 0, "Version not at the start of DayHistoryData");
+static_assert(sizeof(DayHistoryData) % sizeof(uint32_t) == 0, "DayHistoryData size is invalid");
+
 static int prv_file_open_and_lock(struct pbl_settings_file *file) {
   pbl_mutex_lock(&s_mutex, PBL_FOREVER);
 
@@ -124,17 +153,60 @@ static bool prv_is_last_processed_timestamp_valid(time_t timestamp) {
   return true;
 }
 
+static int prv_days_ago(enum pbl_weekday wday) {
+  const enum pbl_weekday cur_wday = time_util_get_day_in_week(pbl_realtime());
+  return positive_modulo(cur_wday - wday, PBL_DAY_PER_WEEK);
+}
+
 //! Sets a day's movement metric from what the phone has of it, unless the watch counted more
 //! itself, as for today: the phone's totals of a day can be short of the watch's, or in other units
-static void prv_raise_movement_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t value) {
-  const enum pbl_weekday cur_wday = time_util_get_day_in_week(pbl_realtime());
-  const int days_ago = positive_modulo(cur_wday - wday, PBL_DAY_PER_WEEK);
-  int32_t history[PBL_DAY_PER_WEEK] = {};
-  if (days_ago > 0 && activity_get_metric(metric, days_ago + 1, history) &&
-      history[days_ago] >= value) {
+static void prv_raise_movement_metric(ActivityMetric metric, int days_ago, int32_t value) {
+  activity_metrics_prv_set_metric_on_day(metric, days_ago, value, ActivityMetricSetRaise);
+}
+
+static bool prv_is_day_history_key(const uint8_t *key, int key_len) {
+  const int prefix_len = strlen(DAY_HISTORY_KEY_PREFIX);
+  return key_len > prefix_len && !memcmp(key, DAY_HISTORY_KEY_PREFIX, prefix_len);
+}
+
+//! Hands a day of the phone's history to the activity service, if the watch keeps that day
+static void prv_take_day_history(const uint8_t *val, int val_len) {
+  DayHistoryData data;
+  if (val_len < (int)sizeof(data)) {
     return;
   }
-  activity_metrics_prv_set_metric(metric, wday, value);
+  memcpy(&data, val, sizeof(data));
+  if (data.version != CURRENT_DAY_HISTORY_VERSION) {
+    return;
+  }
+  // The day of its noon, which a change to or from daylight saving time leaves on that day
+  const int today = time_util_get_day(pbl_realtime());
+  const int day = time_util_get_day(data.day_start_utc + PBL_SEC_PER_DAY / 2);
+  if (day > today || today - day >= ACTIVITY_HISTORY_DAYS) {
+    return;
+  }
+  ActivityPhoneDay phone_day = {
+    .days_ago = today - day,
+    .flags = data.flags,
+    .steps = data.steps,
+    .active_kcalories = data.active_kcalories,
+    .resting_kcalories = data.resting_kcalories,
+    .distance_meters = data.distance_meters,
+    .active_seconds = data.active_seconds,
+    .sleep_seconds = data.sleep_duration,
+    .deep_sleep_seconds = data.deep_sleep_duration,
+    .sleep_start_utc = data.sleep_start_utc,
+    .sleep_end_utc = data.sleep_end_utc,
+  };
+  for (int i = 0; i < ACTIVITY_SLEEP_DEEP_SPANS_MAX && data.deep_spans[i].length_min; i++) {
+    phone_day.deep_spans.spans[i] = (ActivitySleepDeepSpan){
+      .start_min = data.deep_spans[i].start_min,
+      .length_min = data.deep_spans[i].length_min,
+    };
+  }
+  PBL_LOG_DBG("Got day history, %d days ago, flags 0x%" PRIx32 ", sleep: %" PRIu32 "",
+              phone_day.days_ago, data.flags, data.sleep_duration);
+  activity_set_phone_day(&phone_day);
 }
 
 //! Tell the activity service that it needs to update its "current" values (non typicals / averages)
@@ -156,11 +228,16 @@ static void prv_notify_health_listeners(const char *key, int key_len, const uint
     }
     PBL_LOG_DBG("Got MovementData for wday: %d, cur_wday: %d, steps: %" PRIu32 "", wday, cur_wday,
                 data->steps);
-    prv_raise_movement_metric(ActivityMetricStepCount, wday, data->steps);
-    prv_raise_movement_metric(ActivityMetricActiveSeconds, wday, data->active_seconds);
-    prv_raise_movement_metric(ActivityMetricRestingKCalories, wday, data->resting_kcalories);
-    prv_raise_movement_metric(ActivityMetricActiveKCalories, wday, data->active_kcalories);
-    prv_raise_movement_metric(ActivityMetricDistanceMeters, wday, data->distance);
+    const int days_ago = prv_days_ago(wday);
+    // Movement entered on the phone comes with the day's history
+    if (activity_phone_day_is_manual(days_ago, false /* sleep */)) {
+      return;
+    }
+    prv_raise_movement_metric(ActivityMetricStepCount, days_ago, data->steps);
+    prv_raise_movement_metric(ActivityMetricActiveSeconds, days_ago, data->active_seconds);
+    prv_raise_movement_metric(ActivityMetricRestingKCalories, days_ago, data->resting_kcalories);
+    prv_raise_movement_metric(ActivityMetricActiveKCalories, days_ago, data->active_kcalories);
+    prv_raise_movement_metric(ActivityMetricDistanceMeters, days_ago, data->distance);
   } else if (strstr(key, SLEEP_DATA_KEY_SUFFIX)) {
     SleepData *data = (SleepData *)val;
     if (!prv_is_last_processed_timestamp_valid(data->last_processed_timestamp)) {
@@ -168,6 +245,10 @@ static void prv_notify_health_listeners(const char *key, int key_len, const uint
     }
     PBL_LOG_DBG("Got SleepData for wday: %d, cur_wday: %d, sleep: %" PRIu32 "", wday, cur_wday,
                 data->sleep_duration);
+    // A night entered on the phone comes with the day's history, with its deep sleep
+    if (activity_phone_day_is_manual(prv_days_ago(wday), true /* sleep */)) {
+      return;
+    }
     activity_metrics_prv_set_metric(ActivityMetricSleepTotalSeconds, wday, data->sleep_duration);
     activity_metrics_prv_set_metric(ActivityMetricSleepRestfulSeconds, wday,
                                     data->deep_sleep_duration);
@@ -342,6 +423,12 @@ int health_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int va
   // activity settings file.
   // Sleep data contains a mix of current and typical values. The current values are just stored
   // for convience and can't be accessed from this settings file.
+  // A day of the phone's history is kept by the activity service
+  if (prv_is_day_history_key(key, key_len)) {
+    prv_take_day_history(val, val_len);
+    return 0;
+  }
+
   int rv = 0;
   if (!strstr((char *)key, MOVEMENT_DATA_KEY_SUFFIX)) {
     struct pbl_settings_file file;
