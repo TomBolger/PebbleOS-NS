@@ -59,12 +59,13 @@ void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday day
   s_metric_updated_value = value;
 }
 
-void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+bool activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
                                             ActivityMetricSetMode mode) {
   if (mode == ActivityMetricSetRaise && days_ago > 0 && s_watch_history_value >= value) {
-    return;
+    return false;
   }
   activity_metrics_prv_set_metric(metric, 0, value);
+  return true;
 }
 
 //! Days ago whose night (bit 0) or movement (bit 1) was entered on the phone
@@ -75,9 +76,10 @@ bool activity_phone_day_is_manual(int days_ago, bool sleep) {
 
 static int s_phone_days_count;
 static ActivityPhoneDay s_phone_day;
-void activity_set_phone_day(const ActivityPhoneDay *day) {
+ActivityPhoneDayResult activity_set_phone_day(const ActivityPhoneDay *day) {
   s_phone_days_count++;
   s_phone_day = *day;
+  return ActivityPhoneDayTaken;
 }
 
 // Setup
