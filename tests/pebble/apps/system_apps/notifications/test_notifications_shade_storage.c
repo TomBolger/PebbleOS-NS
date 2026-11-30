@@ -26,19 +26,80 @@ bool alerts_preferences_get_notification_group_by_app(void) {
   return true;
 }
 
+static uint8_t s_collapsed_sections;
+
 uint8_t alerts_preferences_get_notification_collapsed_sections(void) {
-  return NOTIFICATION_SHADE_DEFAULT_COLLAPSED;
+  return s_collapsed_sections;
 }
+
+void alerts_preferences_set_notification_collapsed_sections(uint8_t sections) {
+  s_collapsed_sections = sections;
+}
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+static bool s_open_groups;
+static uint32_t s_closed_stacks[ALERTS_PREFERENCES_CLOSED_STACKS_MAX];
+
+bool alerts_preferences_get_notification_open_groups(void) {
+  return s_open_groups;
+}
+
+void alerts_preferences_get_notification_closed_stacks(
+    uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+  memcpy(keys, s_closed_stacks, sizeof(s_closed_stacks));
+}
+
+void alerts_preferences_set_notification_closed_stacks(
+    const uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+  memcpy(s_closed_stacks, keys, sizeof(s_closed_stacks));
+}
+#endif
 
 NotificationGroupingRange alerts_preferences_get_notification_grouping_range(void) {
   return NotificationGroupingRange_Never;
 }
+
+// Stored notifications: id, section attribute and stack id, iterated as storage does
+typedef struct {
+  uint8_t id;
+  uint8_t section;
+  uint32_t stack_id;
+} StoredNotification;
+static StoredNotification s_stored[8];
+static uint16_t s_num_stored;
 
 void notification_storage_iterate_strings_after(
     time_t item_cutoff, AttributeList *attr_list, size_t buffer_size,
     bool (*iter_callback)(void *data, const CommonTimelineItemHeader *header,
                           const TimelineItem *item),
     void *data) {
+  for (uint16_t i = 0; i < s_num_stored; i++) {
+    for (uint16_t a = 0; a < attr_list->num_attributes; a++) {
+      Attribute *attribute = &attr_list->attributes[a];
+      if (attribute->id == AttributeIdNotificationSection) {
+        attribute->uint8 = s_stored[i].section;
+      } else if (attribute->id == AttributeIdStackId) {
+        attribute->uint32 = s_stored[i].stack_id;
+      } else {
+        attribute->cstring[0] = '\0';
+      }
+    }
+    const TimelineItem item = {
+      .header =
+          {
+            .id = UuidMake(s_stored[i].id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            .parent_id = UUID_NOTIFICATIONS_DATA_SOURCE,
+            .timestamp = 100 + s_stored[i].id,
+            .type = TimelineItemTypeNotification,
+          },
+      .attr_list = *attr_list,
+    };
+    iter_callback(data, &item.header, &item);
+  }
+}
+
+uint16_t notification_storage_get_count(void) {
+  return s_num_stored;
 }
 
 //! Adds an Android notification as the phone sends it: section and stack id only when given.
@@ -87,6 +148,12 @@ static uint8_t prv_row_item_id(uint16_t index) {
 void test_notifications_shade_storage__initialize(void) {
   fake_pbl_malloc_clear_tracking();
   s_grouping = true;
+  s_collapsed_sections = NOTIFICATION_SHADE_DEFAULT_COLLAPSED;
+  s_num_stored = 0;
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  s_open_groups = false;
+  memset(s_closed_stacks, 0, sizeof(s_closed_stacks));
+#endif
   notification_shade_init_with_prefs(&s_shade);
 }
 
@@ -174,4 +241,91 @@ void test_notifications_shade_storage__grouping_off_lists_flat(void) {
     prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
     cl_assert_equal_i(prv_row_item_id(row), newest_first[row]);
   }
+}
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+static void prv_store(uint8_t id, uint8_t section, uint32_t stack_id) {
+  s_stored[s_num_stored++] =
+      (StoredNotification){.id = id, .section = section, .stack_id = stack_id};
+}
+#endif
+
+//! Open Groups: the list opens with every section and stack open but those closed by hand.
+void test_notifications_shade_storage__open_groups_start_open(void) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  notification_shade_deinit(&s_shade);
+  s_open_groups = true;
+  s_collapsed_sections = 0;
+  s_closed_stacks[0] = 0xBB;
+  notification_shade_init_with_prefs(&s_shade);
+  cl_assert(s_shade.stacks_start_open);
+
+  prv_store(1, 0, 0xAA);
+  prv_store(2, 0, 0xAA);
+  prv_store(3, 2, 0xBB);
+  prv_store(4, 2, 0xBB);
+  notification_shade_load_storage(&s_shade);
+
+  // Notifications open, its stack open; Silent open, its stack closed by hand
+  prv_assert_row(0, NotificationShadeRowHeader, NotificationShadeGroupNotifications, 2);
+  cl_assert(notification_shade_row(&s_shade, 0)->expanded);
+  prv_assert_row(1, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2);
+  cl_assert(notification_shade_row(&s_shade, 1)->expanded);
+  prv_assert_row(4, NotificationShadeRowHeader, NotificationShadeGroupSilent, 2);
+  cl_assert(notification_shade_row(&s_shade, 4)->expanded);
+  prv_assert_row(5, NotificationShadeRowStack, NotificationShadeGroupSilent, 2);
+  cl_assert(!notification_shade_row(&s_shade, 5)->expanded);
+  cl_assert_equal_i(notification_shade_row_count(&s_shade), 6);
+
+  // Closing the first stack is kept for the next time the list opens
+  cl_assert(notification_shade_toggle_row(&s_shade, 1));
+  notification_shade_save_folds(&s_shade);
+  cl_assert_equal_i(s_closed_stacks[0], 0xBB);
+  cl_assert_equal_i(s_closed_stacks[1], 0xAA);
+#endif
+}
+
+//! Without Grouping there is nothing to open: Open Groups changes nothing.
+void test_notifications_shade_storage__open_groups_needs_grouping(void) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  notification_shade_deinit(&s_shade);
+  s_open_groups = true;
+  s_grouping = false;
+  s_closed_stacks[0] = 0xBB;
+  notification_shade_init_with_prefs(&s_shade);
+  cl_assert(!s_shade.stacks_start_open);
+  cl_assert_equal_i(s_shade.toggled_stacks[0], 0);
+#endif
+}
+
+//! Removed while the list is closed: what no stored notification is in any more is forgotten.
+void test_notifications_shade_storage__forget_emptied_folds(void) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  s_open_groups = true;
+  s_collapsed_sections =
+      (1 << NotificationShadeGroupConversations) | (1 << NotificationShadeGroupSilent);
+  s_closed_stacks[0] = 0xAA;
+  s_closed_stacks[1] = 0xBB;
+  prv_store(1, 1 /* conversation */, 0xAA);
+  prv_store(2, 0, 0xCC);
+
+  notification_shade_forget_emptied_folds();
+  cl_assert_equal_i(s_collapsed_sections, 1 << NotificationShadeGroupConversations);
+  cl_assert_equal_i(s_closed_stacks[0], 0xAA);
+  cl_assert_equal_i(s_closed_stacks[1], 0);
+
+  s_num_stored = 0;
+  notification_shade_forget_emptied_folds();
+  cl_assert_equal_i(s_collapsed_sections, 0);
+  cl_assert_equal_i(s_closed_stacks[0], 0);
+#endif
+}
+
+//! Off, nothing is forgotten (and storage isn't even read).
+void test_notifications_shade_storage__forget_emptied_folds_off(void) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  s_collapsed_sections = NOTIFICATION_SHADE_DEFAULT_COLLAPSED;
+  notification_shade_forget_emptied_folds();
+  cl_assert_equal_i(s_collapsed_sections, NOTIFICATION_SHADE_DEFAULT_COLLAPSED);
+#endif
 }

@@ -97,5 +97,9 @@ int notif_db_delete(const uint8_t *key, int key_len) {
 
 int notif_db_flush(void) {
   notification_storage_reset_and_init();
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  // Every notification went away, and with them the sections and stacks closed by hand
+  alerts_preferences_forget_notification_folds();
+#endif
   return 0;
 }

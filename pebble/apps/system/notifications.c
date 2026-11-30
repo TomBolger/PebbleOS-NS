@@ -862,8 +862,8 @@ static void prv_reload_rows(NotificationsData *data) {
   prv_update_highlight_pill(data);
 }
 
-static void prv_save_collapsed_sections(NotificationsData *data) {
-  alerts_preferences_set_notification_collapsed_sections(data->shade.collapsed_groups);
+static void prv_save_folds(NotificationsData *data) {
+  notification_shade_save_folds(&data->shade);
 }
 
 static void prv_fold_finish(NotificationsData *data, bool apply) {
@@ -883,7 +883,7 @@ static void prv_fold_finish(NotificationsData *data, bool apply) {
   }
   if (closing && apply) {
     notification_shade_toggle_row(&data->shade, header);
-    prv_save_collapsed_sections(data);
+    prv_save_folds(data);
   }
   prv_reload_rows(data);
 }
@@ -1023,12 +1023,12 @@ static void prv_toggle_row(NotificationsData *data, uint16_t index) {
     notification_shade_toggle_row(&data->shade, index);
     const uint16_t after = notification_shade_row_count(&data->shade);
     if (after > before) {
-      prv_save_collapsed_sections(data);
+      prv_save_folds(data);
       prv_fold_start(data, index, after - before, true /* opening */);
       return;
     }
   }
-  prv_save_collapsed_sections(data);
+  prv_save_folds(data);
   prv_reload_rows(data);
 }
 
@@ -1146,6 +1146,9 @@ static void prv_remove_from_list(NotificationsData *data, const Uuid *id) {
   const bool has_selected = prv_selected_id(data, &selected) && !uuid_equal(&selected, id);
   const int16_t selected_row = menu_layer_get_selected_index(&data->menu_layer).row;
   notification_shade_remove(&data->shade, id);
+  if (notification_shade_forget_emptied(&data->shade)) {
+    prv_save_folds(data);
+  }
   prv_reload_keeping_selection(data, has_selected ? &selected : nullptr, selected_row);
 }
 
@@ -1337,6 +1340,9 @@ static void prv_handle_init(void) {
   data->fold_amount = FOLD_FULL;
   notification_shade_init_with_prefs(&data->shade);
   notification_shade_load_storage(&data->shade);
+  if (notification_shade_forget_emptied(&data->shade)) {
+    prv_save_folds(data);
+  }
 
   prv_push_window(data);
   // The list shows what is stored; anything the phone resends arrives as an added event.

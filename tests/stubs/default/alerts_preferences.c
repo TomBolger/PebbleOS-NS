@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <string.h>
+
 #include <pbl/kernel/compiler.h>
 #include <pbl/services/notifications/alerts_preferences_private.h>
 
@@ -50,6 +52,27 @@ uint8_t PBL_WEAK alerts_preferences_get_notification_collapsed_sections(void) {
 
 void PBL_WEAK alerts_preferences_set_notification_collapsed_sections(uint8_t sections) {
 }
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+bool PBL_WEAK alerts_preferences_get_notification_open_groups(void) {
+  return false;
+}
+
+void PBL_WEAK alerts_preferences_set_notification_open_groups(bool enable) {
+}
+
+void PBL_WEAK alerts_preferences_get_notification_closed_stacks(
+    uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+  memset(keys, 0, ALERTS_PREFERENCES_CLOSED_STACKS_MAX * sizeof(keys[0]));
+}
+
+void PBL_WEAK alerts_preferences_set_notification_closed_stacks(
+    const uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+}
+
+void PBL_WEAK alerts_preferences_forget_notification_folds(void) {
+}
+#endif
 
 NotificationStatusBarStyle PBL_WEAK alerts_preferences_get_notification_status_bar_style(void) {
   return NotificationStatusBarStyle_Default;
