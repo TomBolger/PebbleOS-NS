@@ -306,9 +306,12 @@ static void prv_status_bar_style_menu_push(SettingsNotificationsData *data) {
 // A phone mirroring its shade stacks notifications itself and names their apps, so there is
 // nothing to choose: Group by and Range are left out.
 #ifndef CONFIG_NOTIFICATION_MIRROR
+// Without the mirror only iOS names the app of each notification: Group by App stacks by app
+// there and by sender on Android, so its label says iOS.
 static const char *s_group_by_labels[] = {
-  /// Stack notifications by the app that posted them, as the phone does
-  [NotificationGroupBy_App] = pbl_i18n_noop("App"),
+  /// Stack notifications by the app that posted them, as an iPhone names it. Notifications that
+  /// name no app, as Android phones send them, are stacked by sender. Keep it short.
+  [NotificationGroupBy_App] = pbl_i18n_noop("App (iOS)"),
   /// Stack notifications by their sender
   [NotificationGroupBy_Sender] = pbl_i18n_noop("Sender"),
 };
