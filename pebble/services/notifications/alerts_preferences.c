@@ -127,8 +127,16 @@ static bool s_notification_grouping = true;
 static bool s_notification_group_by_app = true;
 
 #define PREF_KEY_NOTIF_COLLAPSED_SECTIONS "notifCollapsedSections"
-// Silent (bit 2) starts closed, as on the phone.
-static uint8_t s_notification_collapsed_sections = 1 << 2;
+// Silent starts closed, as on the phone.
+static uint8_t s_notification_collapsed_sections = ALERTS_PREFERENCES_DEFAULT_COLLAPSED_SECTIONS;
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+// Open Groups: the history opens every section and stack; those closed by hand stay closed until
+// they hold no notification. Closed stacks are kept in RAM: notifications don't outlive a reboot.
+#define PREF_KEY_NOTIF_OPEN_GROUPS "notifOpenGroups"
+static bool s_notification_open_groups = false;
+static uint32_t s_notification_closed_stacks[ALERTS_PREFERENCES_CLOSED_STACKS_MAX];
+#endif
 
 #define PREF_KEY_NOTIF_GROUPING_RANGE "notifGroupingRange"
 static NotificationGroupingRange s_notification_grouping_range = NotificationGroupingRange_Never;
@@ -501,6 +509,13 @@ void alerts_preferences_init(void) {
   RESTORE_PREF(PREF_KEY_NOTIF_GROUP_BY_APP, s_notification_group_by_app);
   RESTORE_PREF(PREF_KEY_NOTIF_GROUPING, s_notification_grouping);
   RESTORE_PREF(PREF_KEY_NOTIF_COLLAPSED_SECTIONS, s_notification_collapsed_sections);
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  RESTORE_PREF(PREF_KEY_NOTIF_OPEN_GROUPS, s_notification_open_groups);
+  if (s_notification_open_groups) {
+    // Notification storage starts empty at boot: every section closed by hand went away
+    s_notification_collapsed_sections = 0;
+  }
+#endif
   RESTORE_PREF(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RESTORE_PREF(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
   RESTORE_PREF(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);
@@ -684,6 +699,46 @@ void alerts_preferences_set_notification_collapsed_sections(uint8_t sections) {
   s_notification_collapsed_sections = sections;
   SET_PREF(PREF_KEY_NOTIF_COLLAPSED_SECTIONS, s_notification_collapsed_sections);
 }
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+bool alerts_preferences_get_notification_open_groups(void) {
+  return s_notification_open_groups;
+}
+
+void alerts_preferences_set_notification_open_groups(bool enable) {
+  s_notification_open_groups = enable;
+  SET_PREF(PREF_KEY_NOTIF_OPEN_GROUPS, s_notification_open_groups);
+  // Either way the folds start over: everything open, or Silent closed as on the phone
+  alerts_preferences_set_notification_collapsed_sections(
+      enable ? 0 : ALERTS_PREFERENCES_DEFAULT_COLLAPSED_SECTIONS);
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  memset(s_notification_closed_stacks, 0, sizeof(s_notification_closed_stacks));
+  pbl_mutex_unlock(&s_mutex);
+}
+
+void alerts_preferences_get_notification_closed_stacks(
+    uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  memcpy(keys, s_notification_closed_stacks, sizeof(s_notification_closed_stacks));
+  pbl_mutex_unlock(&s_mutex);
+}
+
+void alerts_preferences_set_notification_closed_stacks(
+    const uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]) {
+  pbl_mutex_lock(&s_mutex, PBL_FOREVER);
+  memcpy(s_notification_closed_stacks, keys, sizeof(s_notification_closed_stacks));
+  pbl_mutex_unlock(&s_mutex);
+}
+
+void alerts_preferences_forget_notification_folds(void) {
+  if (!s_notification_open_groups) {
+    return;
+  }
+  alerts_preferences_set_notification_collapsed_sections(0);
+  const uint32_t none[ALERTS_PREFERENCES_CLOSED_STACKS_MAX] = {};
+  alerts_preferences_set_notification_closed_stacks(none);
+}
+#endif
 
 NotificationGroupingRange alerts_preferences_get_notification_grouping_range(void) {
   return (s_notification_grouping_range < NotificationGroupingRangeCount)
@@ -1091,6 +1146,9 @@ void alerts_preferences_handle_blob_db_event(PebbleBlobDBEvent *event) {
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUP_BY_APP, s_notification_group_by_app);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING, s_notification_grouping);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_COLLAPSED_SECTIONS, s_notification_collapsed_sections);
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  RELOAD_IF_MATCH(PREF_KEY_NOTIF_OPEN_GROUPS, s_notification_open_groups);
+#endif
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_GROUPING_RANGE, s_notification_grouping_range);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_STATUS_BAR_STYLE, s_notification_status_bar_style);
   RELOAD_IF_MATCH(PREF_KEY_NOTIF_TEXT_SIZE, s_notification_content_size);

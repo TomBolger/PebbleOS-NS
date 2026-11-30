@@ -41,6 +41,9 @@ enum NotificationsItem {
   NotificationsItemGrouping,
   NotificationsItemGroupBy,
   NotificationsItemGroupingRange,
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  NotificationsItemOpenGroups,
+#endif
   NotificationsItemStatusBarStyle,
   NotificationsItem_Count,
 };
@@ -367,11 +370,14 @@ static void prv_grouping_range_menu_push(SettingsNotificationsData *data) {
 // Menu Layer Callbacks
 ////////////////////////
 
-// Group by only means something while notifications are grouped, and Range while they are grouped
-// by sender, so each is left out otherwise.
+// Group by and Open Groups only mean something while notifications are grouped, and Range while
+// they are grouped by sender, so each is left out otherwise.
 static bool prv_item_is_shown(uint16_t item) {
   switch (item) {
     case NotificationsItemGroupBy:
+#ifdef CONFIG_NOTIFICATION_MIRROR
+    case NotificationsItemOpenGroups:
+#endif
       return alerts_preferences_get_notification_grouping();
     case NotificationsItemGroupingRange:
       return alerts_preferences_get_notification_grouping() &&
@@ -461,6 +467,16 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       subtitle = s_grouping_range_labels[prv_grouping_range_get_selection_index()];
       break;
     }
+#ifdef CONFIG_NOTIFICATION_MIRROR
+    case NotificationsItemOpenGroups: {
+      /// Notification settings item: open every section and stack of the notification list,
+      /// keeping closed the ones closed by hand until they are empty
+      title = pbl_i18n_noop("Open Groups");
+      subtitle = alerts_preferences_get_notification_open_groups() ? pbl_i18n_noop("On")
+                                                                   : pbl_i18n_noop("Off");
+      break;
+    }
+#endif
     case NotificationsItemStatusBarStyle: {
       /// String within Settings->Notifications that selects the notification status bar style
       title = pbl_i18n_noop("Status Bar");
@@ -516,6 +532,12 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
     case NotificationsItemGroupingRange:
       prv_grouping_range_menu_push(data);
       break;
+#ifdef CONFIG_NOTIFICATION_MIRROR
+    case NotificationsItemOpenGroups:
+      alerts_preferences_set_notification_open_groups(
+          !alerts_preferences_get_notification_open_groups());
+      break;
+#endif
     case NotificationsItemStatusBarStyle:
       prv_status_bar_style_menu_push(data);
       break;

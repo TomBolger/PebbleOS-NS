@@ -173,6 +173,9 @@ bool alerts_preferences_get_notification_grouping(void);
  */
 void alerts_preferences_set_notification_grouping(bool enable);
 
+/** Silent (bit 2) closed, as on the phone. */
+#define ALERTS_PREFERENCES_DEFAULT_COLLAPSED_SECTIONS (1 << 2)
+
 /**
  * @brief Get which notification history sections are closed, one bit per section.
  *
@@ -186,6 +189,43 @@ uint8_t alerts_preferences_get_notification_collapsed_sections(void);
  * @param sections One bit per section.
  */
 void alerts_preferences_set_notification_collapsed_sections(uint8_t sections);
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+/** Most stacks Open Groups remembers as closed by hand. */
+#define ALERTS_PREFERENCES_CLOSED_STACKS_MAX 8
+
+/**
+ * @brief Get whether the notification history opens every section and stack (Open Groups).
+ *
+ * Those closed by hand stay closed until they hold no notification. Off by default.
+ */
+bool alerts_preferences_get_notification_open_groups(void);
+
+/**
+ * @brief Set Open Groups. Either way the history's closed sections and stacks start over.
+ *
+ * @param enable true to open every section and stack.
+ */
+void alerts_preferences_set_notification_open_groups(bool enable);
+
+/**
+ * @brief Get the stack keys closed by hand while Open Groups is on, 0 for none.
+ *
+ * Kept while the watch runs only, as the notifications are.
+ */
+void alerts_preferences_get_notification_closed_stacks(
+    uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]);
+
+/** @brief Set the stack keys closed by hand while Open Groups is on, 0 for none. */
+void alerts_preferences_set_notification_closed_stacks(
+    const uint32_t keys[ALERTS_PREFERENCES_CLOSED_STACKS_MAX]);
+
+/**
+ * @brief Every notification is gone: with Open Groups on, forget the sections and stacks closed
+ * by hand, so they open when they come back.
+ */
+void alerts_preferences_forget_notification_folds(void);
+#endif
 
 /** @brief Age range within which notifications from the same sender are grouped. */
 typedef enum {
