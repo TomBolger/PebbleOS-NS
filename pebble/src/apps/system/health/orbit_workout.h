@@ -28,7 +28,7 @@ typedef enum HealthOrbitWorkoutStatus {
 } HealthOrbitWorkoutStatus;
 
 //! Middle of the workout's time, below the line under the banner
-#define HEALTH_WORKOUT_TIME_Y 102
+#define HEALTH_WORKOUT_TIME_Y PBL_IF_ROUND_ELSE(102, 80)
 
 //! Seconds counted down before a workout starts
 #define HEALTH_WORKOUT_COUNTDOWN 3

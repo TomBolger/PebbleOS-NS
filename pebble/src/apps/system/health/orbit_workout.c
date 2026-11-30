@@ -18,7 +18,7 @@
 #include <pebble/applib/graphics/gpath.h>
 #include <pebble/services/activity/health_util.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 //! The line under the banner, and the middle of the time below it
 #define STATUS_Y (HEALTH_WEEK_ROW_TOP - 8)

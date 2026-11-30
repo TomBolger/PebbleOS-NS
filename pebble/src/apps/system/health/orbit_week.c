@@ -17,7 +17,7 @@
 #include <pebble/applib/fonts/codepoint.h>
 #include <pebble/services/time.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 //! The line above the rows, from the top of the display
 #define HEADER_Y (HEALTH_WEEK_ROW_TOP - 8)
