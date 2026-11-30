@@ -70,7 +70,7 @@ typedef struct NotificationShade {
   //! Keys of the stacks not as they start: open, or closed with stacks_start_open
   uint32_t toggled_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS];
   uint32_t next_sequence;
-  //! Without a phone stack, notifications stack by app, or by sender since grouping_cutoff.
+  //! Without a phone stack, notifications stack by app, else by sender since grouping_cutoff.
   bool group_by_app;
   bool group_by_sender;
   time_t grouping_cutoff;

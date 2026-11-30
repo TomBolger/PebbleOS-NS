@@ -104,8 +104,10 @@ uint16_t notification_storage_get_count(void) {
   return s_num_stored;
 }
 
-//! Adds an Android notification as the phone sends it: section and stack id only when given.
-static void prv_add(uint8_t id, time_t timestamp, const char *app, int section) {
+//! Adds an Android notification as the phone sends it, from \a from: section and stack id only
+//! when given.
+static void prv_add_from(uint8_t id, time_t timestamp, const char *app, const char *from,
+                         int section) {
   Attribute attributes[1];
   AttributeList attr_list = {.attributes = attributes};
   if (section >= 0) {
@@ -129,7 +131,12 @@ static void prv_add(uint8_t id, time_t timestamp, const char *app, int section) 
   char title[ATTRIBUTE_TITLE_MAX_LEN + 1] = "Title";
   strncpy(app_name, app, sizeof(app_name) - 1);
   app_name[sizeof(app_name) - 1] = '\0';
+  strncpy(sender, from, sizeof(sender) - 1);
   notification_shade_add_item(&s_shade, &item, app_name, sender, title);
+}
+
+static void prv_add(uint8_t id, time_t timestamp, const char *app, int section) {
+  prv_add_from(id, timestamp, app, "", section);
 }
 
 static void prv_assert_row(uint16_t index, NotificationShadeRowKind kind, uint8_t group,
@@ -213,20 +220,43 @@ void test_notifications_shade_storage__mirror_stacks_by_app_whatever_group_by_ho
 #endif
 }
 
-//! Without an app name there is nothing to stack by.
-void test_notifications_shade_storage__without_app_name_listed_one_by_one(void) {
-  prv_add(1, 100, "", -1);
-  prv_add(2, 200, " ", -1);
+//! Without an app name, as the stock Core app sends them, Group by App stacks by sender. A phone
+//! mirroring its shade names every app: there is nothing to stack them by.
+void test_notifications_shade_storage__without_app_name_stack_by_sender(void) {
+  prv_add_from(1, 100, "", "Anna", -1);
+  prv_add_from(2, 200, " ", "Bob", -1);
+  prv_add_from(3, 300, "", "Anna", -1);
+  notification_shade_rebuild(&s_shade);
+
+  uint16_t row = 0;
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  row++;
+  const uint8_t one_by_one[] = {3, 2, 1};
+  for (unsigned i = 0; i < 3; i++) {
+    prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
+    cl_assert_equal_i(prv_row_item_id(row++), one_by_one[i]);
+  }
+#else
+  prv_assert_row(row, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2);
+  cl_assert_equal_i(prv_row_item_id(row++), 3);
+  prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
+  cl_assert_equal_i(prv_row_item_id(row++), 2);
+#endif
+  cl_assert_equal_i(notification_shade_row_count(&s_shade), row);
+}
+
+//! Under Group by App, an app and a sender of the same name are not stacked together.
+void test_notifications_shade_storage__app_and_sender_stacks_apart(void) {
+  prv_add_from(1, 100, "Anna", "", -1);
+  prv_add_from(2, 200, "", "Anna", -1);
   notification_shade_rebuild(&s_shade);
 
   uint16_t row = 0;
 #ifdef CONFIG_NOTIFICATION_MIRROR
   row++;
 #endif
-  prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
-  cl_assert_equal_i(prv_row_item_id(row++), 2);
-  prv_assert_row(row, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
-  cl_assert_equal_i(prv_row_item_id(row++), 1);
+  prv_assert_row(row++, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
+  prv_assert_row(row++, NotificationShadeRowItem, NotificationShadeGroupNotifications, 1);
   cl_assert_equal_i(notification_shade_row_count(&s_shade), row);
 }
 
