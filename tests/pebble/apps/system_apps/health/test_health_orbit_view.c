@@ -721,8 +721,10 @@ void test_health_orbit_view__nights_have_the_deep_sleep_the_watch_kept(void) {
   // The nights before it once a day, as they are first shown, for the nights with sleep
   health_data_read_past_deep_sleep(&s_data);
   health_data_read_past_deep_sleep(&s_data);
-  health_data_update(&s_data);
   cl_assert_equal_i(s_past_nights_reads, 1);
+  // And again with an update once read, as the phone may have brought one of them
+  health_data_update(&s_data);
+  cl_assert_equal_i(s_past_nights_reads, 2);
   cl_assert_equal_p(health_data_deep_sleep_spans_get(&s_data, 1), &s_data.deep_sleep_spans[1]);
   prv_check_spans(health_data_deep_sleep_spans_get(&s_data, 1),
                   (const uint16_t[][2]){{47, 87}, {159, 189}, {256, 276}}, 3);
@@ -745,7 +747,23 @@ void test_health_orbit_view__nights_have_the_deep_sleep_the_watch_kept(void) {
   health_data_update(&s_data);
   cl_assert(!health_data_deep_sleep_spans_get(&s_data, 1));
   health_data_day_get(&s_data, 1, &day);
-  cl_assert_equal_i(s_past_nights_reads, 2);
+  cl_assert_equal_i(s_past_nights_reads, 4);
+}
+
+void test_health_orbit_view__a_night_from_the_phone_shows_as_it_comes(void) {
+  s_data = (HealthData){};
+  health_data_update(&s_data);
+  health_data_read_past_deep_sleep(&s_data);
+  HealthDayData day;
+  health_data_day_get(&s_data, DEEP_SLEEP_KEPT_NIGHTS, &day);
+  cl_assert(day.deep_sleep > 0);
+  cl_assert_equal_i(day.deep_sleep_spans.count, 0);
+
+  // The phone fills in when its deep sleep came, then the update it posts reads it the same day
+  s_phone_night = DEEP_SLEEP_KEPT_NIGHTS;
+  health_data_update(&s_data);
+  health_data_day_get(&s_data, DEEP_SLEEP_KEPT_NIGHTS, &day);
+  prv_check_spans(&day.deep_sleep_spans, (const uint16_t[][2]){{30, 90}, {200, 225}}, 2);
 }
 
 void test_health_orbit_view__sleep_week_reads_the_nights_before_last_as_it_opens(void) {
