@@ -65,7 +65,10 @@ typedef struct NotificationShade {
   bool stacks;
   //! Bit per NotificationShadeGroup
   uint8_t collapsed_groups;
-  uint32_t open_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS];
+  //! Open Groups: stacks start open, and those closed by hand are listed instead
+  bool stacks_start_open;
+  //! Keys of the stacks not as they start: open, or closed with stacks_start_open
+  uint32_t toggled_stacks[NOTIFICATION_SHADE_MAX_OPEN_STACKS];
   uint32_t next_sequence;
   //! Without a phone stack, notifications stack by app, or by sender since grouping_cutoff.
   bool group_by_app;
@@ -116,6 +119,10 @@ int notification_shade_row_of(const NotificationShade *shade, const Uuid *id);
 bool notification_shade_toggle_row(NotificationShade *shade, uint16_t row);
 //! How many rows closing this open header or stack would remove; changes nothing.
 uint16_t notification_shade_rows_folded_by(NotificationShade *shade, uint16_t row);
+
+//! With stacks_start_open (Open Groups): forgets the closed sections and stacks that hold no
+//! notification, so they open again when they come back. Returns whether anything was forgotten.
+bool notification_shade_forget_emptied(NotificationShade *shade);
 
 //! Untranslated name of a group, for i18n_get().
 const char *notification_shade_group_name(uint8_t group);
