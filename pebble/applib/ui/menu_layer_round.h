@@ -74,6 +74,46 @@ bool menu_round_list_wraps(int16_t frame_h, int16_t content_h);
 int16_t menu_round_rest_offset(int16_t frame_h, int16_t content_h, int16_t span_y, int16_t span_h,
                                int16_t top_space, int16_t bottom_space);
 
+//! How many px along a side arc its ends may move for each px an obstacle on its way to the
+//! arc's circle moves, see MenuRoundArcHold
+#define MENU_ROUND_ARC_HOLD_SPEED 2
+
+//! A point of a side arc's circle that an obstacle, clear of the circle now, will come within the
+//! clearance of after moving \a distance px. The end of the arc on that side keeps within
+//! MENU_ROUND_ARC_HOLD_SPEED times that distance, along the arc, of the point, so it draws back
+//! ahead of the obstacle instead of jumping back when it gets there.
+typedef struct {
+  int32_t angle; //!< Clockwise from the top
+  int16_t distance;
+} MenuRoundArcHold;
+
+//! What a side arc keeps clear of, see menu_round_side_arc()
+typedef struct {
+  //! Boxes of pixels, in screen coordinates, whose centres the arc's middle line keeps
+  //! \a clearance from
+  const GRect *boxes;
+  uint16_t num_boxes;
+  int16_t clearance;
+  const MenuRoundArcHold *holds;
+  uint16_t num_holds;
+} MenuRoundArcObstacles;
+
+//! The arc of a circle concentric with the \a display, \a radius big, beside the rows from \a top
+//! to \a bottom in screen coordinates, on the display's left side, or its \a right, as angles
+//! clockwise from the top for graphics_fill_radial_internal(). It runs from the middle of that
+//! side, or the end of the rows nearest it, towards the top and bottom until it would come within
+//! the clearance of one of the \a obstacles, if any, so no part of it lies beyond one.
+//! @return false if no part of the arc is beside the rows clear of them
+bool menu_round_side_arc(GSize display, int16_t radius, int16_t top, int16_t bottom, bool right,
+                         const MenuRoundArcObstacles *obstacles, int32_t *angle_start,
+                         int32_t *angle_end);
+
+//! Whether \a box, in screen coordinates, keeps \a clearance from the whole circle of \a radius
+//! concentric with the \a display, from the circle to its pixels' centres. If not, \a angle is
+//! set to where on the circle it comes nearest, clockwise from the top.
+bool menu_round_arc_clears(GSize display, int16_t radius, int16_t clearance, GRect box,
+                           int32_t *angle);
+
 //! The shape \a progress thousandths of the way from \a from to \a to: the box in between, its
 //! corners as round as half its shorter side. A pill and a circle are both such boxes, so every
 //! step is a single pill or circle. Past either end, when \a progress overshoots 0 to 1000, the
