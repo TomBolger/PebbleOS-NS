@@ -7,6 +7,7 @@
 
 #include <pbl_keyboard.h>
 #include <pbl_test.h>
+#include <pebble/applib/touch_service.h>
 #include <pebble/services/timeline/timeline_actions.h>
 
 // Test Data
@@ -144,12 +145,16 @@ int pbl_pp_send(struct pbl_pp_session *session, uint16_t endpoint_id, const uint
   return 0;
 }
 
-// The one action menu a test opens, and the keyboard it shows
+// The one action menu a test opens, and the keyboard window it shows
 static ActionMenu s_menu;
 static ActionMenuConfig s_menu_config;
 static bool s_menu_open;
 static int s_menu_unfreezes;
 static KeyboardConfig s_keyboard_config;
+static Layer s_keyboard_layer;
+static bool s_keyboard_open;
+static Window *s_keyboard_window;
+static WindowHandlers s_keyboard_window_handlers;
 
 ActionMenu *action_menu_open(WindowStack *window_stack, ActionMenuConfig *config) {
   pbl_test_assert(!s_menu_open);
@@ -182,9 +187,80 @@ bool keyboard_is_supported(void) {
   return true;
 }
 
-Window *keyboard_window_push(const KeyboardConfig *config) {
+KeyboardLayer *keyboard_layer_create(GRect window_bounds, KeyboardLayerStyle style,
+                                     const KeyboardConfig *config) {
+  pbl_test_assert(!s_keyboard_open);
+  pbl_test_assert_eq(style, KeyboardLayerStyleFull);
   s_keyboard_config = *config;
-  return (Window *)&s_keyboard_config;
+  s_keyboard_open = true;
+  return (KeyboardLayer *)&s_keyboard_config;
+}
+
+void keyboard_layer_destroy(KeyboardLayer *keyboard) {
+  pbl_test_assert(keyboard == (KeyboardLayer *)&s_keyboard_config && s_keyboard_open);
+  s_keyboard_open = false;
+}
+
+Layer *keyboard_layer_get_layer(KeyboardLayer *keyboard) {
+  return &s_keyboard_layer;
+}
+
+bool keyboard_layer_handle_touch(KeyboardLayer *keyboard, const TouchEvent *event) {
+  return true;
+}
+
+void keyboard_layer_cancel_touch(KeyboardLayer *keyboard) {
+}
+
+void keyboard_layer_click_config(KeyboardLayer *keyboard) {
+}
+
+void touch_service_subscribe(TouchServiceHandler handler, void *context) {
+}
+
+void touch_service_unsubscribe(void) {
+}
+
+void window_init(Window *window, const char *debug_name) {
+  *window = (Window){};
+}
+
+void window_set_user_data(Window *window, void *data) {
+  window->user_data = data;
+}
+
+void *window_get_user_data(const Window *window) {
+  return window->user_data;
+}
+
+void window_set_window_handlers(Window *window, const WindowHandlers *handlers) {
+  s_keyboard_window_handlers = *handlers;
+}
+
+void window_set_touch_bridge_disabled(Window *window, bool disabled) {
+}
+
+void window_set_click_config_provider_with_context(Window *window,
+                                                   ClickConfigProvider click_config_provider,
+                                                   void *context) {
+}
+
+void window_stack_push(WindowStack *window_stack, Window *window, bool animated) {
+  s_keyboard_window = window;
+}
+
+Window *window_stack_get_top_window(WindowStack *window_stack) {
+  return s_keyboard_window;
+}
+
+//! The keyboard's window goes, as it does on Back or once the reply is sent
+bool window_stack_remove(Window *window, bool animated) {
+  if (!window || window != s_keyboard_window) {
+    return false;
+  }
+  s_keyboard_window = nullptr;
+  s_keyboard_window_handlers.unload(window);
+  return true;
 }
 
 // Setup
@@ -193,6 +269,8 @@ PBL_TEST_SETUP(timeline_actions) {
   s_menu_open = false;
   s_menu_unfreezes = 0;
   s_keyboard_config = (KeyboardConfig){};
+  s_keyboard_open = false;
+  s_keyboard_window = nullptr;
   s_expected_send_data = nullptr;
   s_sent_action = false;
   s_sent_length = 0;
@@ -476,14 +554,32 @@ static void prv_open_keyboard_reply(TimelineItem *item) {
   pbl_test_assert(menu == &s_menu);
   const ActionMenuItem reply = {.action_data = &s_reply_action};
   prv_start_keyboard_reply(menu, &reply, action_menu_get_context(menu));
-  pbl_test_assert(s_keyboard_config.on_cancel);
+  pbl_test_assert(s_keyboard_open && s_keyboard_window);
+  pbl_test_assert_str_eq(s_keyboard_config.title, "Reply");
 }
 
-PBL_TEST(timeline_actions, keyboard_cancel_unfreezes_menu) {
+//! Back pops the keyboard's window
+static void prv_back(void) {
+  window_stack_remove(s_keyboard_window, true);
+  pbl_test_assert(!s_keyboard_open);
+}
+
+PBL_TEST(timeline_actions, keyboard_back_unfreezes_menu) {
   TimelineItem item = {.header.type = TimelineItemTypeNotification};
   prv_open_keyboard_reply(&item);
-  s_keyboard_config.on_cancel(s_keyboard_config.context);
+  prv_back();
   pbl_test_assert_eq(s_menu_unfreezes, 1);
+  action_menu_close(&s_menu, false);
+}
+
+// Send closes the window, which does not cancel the reply sent
+PBL_TEST(timeline_actions, keyboard_send_closes_window) {
+  TimelineItem item = {.header.type = TimelineItemTypeNotification};
+  prv_open_keyboard_reply(&item);
+  pbl_test_assert(s_keyboard_config.on_submit("On my way", s_keyboard_config.context));
+  pbl_test_assert(s_send_count > 0);
+  pbl_test_assert(!s_keyboard_window && !s_keyboard_open);
+  pbl_test_assert_eq(s_menu_unfreezes, 0);
   action_menu_close(&s_menu, false);
 }
 
@@ -493,11 +589,12 @@ PBL_TEST(timeline_actions, keyboard_outlives_menu) {
   TimelineItem item = {.header.type = TimelineItemTypeNotification};
   prv_open_keyboard_reply(&item);
   action_menu_close(&s_menu, false);
-  s_keyboard_config.on_cancel(s_keyboard_config.context);
+  prv_back();
   pbl_test_assert_eq(s_menu_unfreezes, 0);
 
   prv_open_keyboard_reply(&item);
   action_menu_close(&s_menu, false);
   pbl_test_assert(s_keyboard_config.on_submit("On my way", s_keyboard_config.context));
   pbl_test_assert(s_send_count > 0);
+  pbl_test_assert(!s_keyboard_window && !s_keyboard_open);
 }
