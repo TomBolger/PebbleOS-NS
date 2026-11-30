@@ -25,6 +25,7 @@
 #include <pbl/util/list.h>
 #include <pbl/util/size.h>
 #include <pbl/util/string.h>
+#include <pbl/util/trig.h>
 #include <pbl/util/units.h>
 
 #include <applib/app.h>
@@ -33,6 +34,7 @@
 #include <applib/fonts/fonts.h>
 #include <applib/graphics/gdraw_command_image.h>
 #include <applib/graphics/gdraw_command_list.h>
+#include <applib/graphics/graphics_circle.h>
 #include <applib/preferred_content_size.h>
 #include <applib/ui/app_window_stack.h>
 #include <applib/ui/dialogs/actionable_dialog.h>
@@ -95,6 +97,12 @@ static const unsigned int MAX_ACTIVE_NOTIFICATIONS = 10;
 #define STACK_LINE_EDGE    5
 #define STACK_LINE_WIDTH   2
 #define STACK_LINE_GAP     4
+#if PBL_ROUND
+//! An open stack's line keeps to this much of the left side either way of its middle. Further
+//! round, rows easing off the rim bring their icons into it, about 55 degrees round at the
+//! smallest text size and later at larger ones.
+#define STACK_LINE_REACH PBL_DEG_TO_TRIGANGLE(50)
+#endif
 //! Space between the stack line and where the selection highlight starts
 #define STACK_LINE_HIGHLIGHT_GAP PBL_IF_ROUND_ELSE(4, 2)
 
@@ -439,18 +447,15 @@ static int16_t prv_round_rim_at_row(const Layer *cell_layer, GRect bounds) {
   return prv_rim_for_screen_row(on_screen.y, bounds.size.h);
 }
 
-//! An open stack's arc keeps this far in from the rim, eased off it near the ends like the rows.
-static int16_t prv_stack_arc_x(int16_t inset, int16_t dy) {
-  const int16_t radius = PBL_DISPLAY_WIDTH / 2;
-  return inset + notifications_round_path_x(radius - inset, dy);
-}
-
-//! Where an open stack's arc ends beside this row's icon (centred, about 26 px tall).
+//! Where the icon of a row in an open stack starts, clear of its line (the icon is centred, about
+//! 26 px tall): beside the line's inner edge in the middle, eased off the rim near the ends as the
+//! rows are.
 static int16_t prv_stack_arc_clearance(const Layer *cell_layer, GRect bounds) {
   const GPoint on_screen = layer_convert_point_to_screen(cell_layer, bounds.origin);
   int16_t dy = on_screen.y + bounds.size.h / 2 - PBL_DISPLAY_HEIGHT / 2;
   dy += (dy > 0) ? 13 : -13;
-  return prv_stack_arc_x(STACK_LINE_EDGE + STACK_LINE_WIDTH, dy) + STACK_LINE_GAP;
+  const int16_t inset = STACK_LINE_EDGE + STACK_LINE_WIDTH;
+  return inset + notifications_round_path_x(PBL_DISPLAY_WIDTH / 2 - inset, dy) + STACK_LINE_GAP;
 }
 
 // Round lists slide like rectangular ones and stop the last row one row from the middle instead
@@ -547,14 +552,11 @@ static void prv_draw_header_row(GContext *ctx, const Layer *cell_layer, GRect bo
 }
 
 //! A line down the left of an open stack ties its notifications together. On round watches it
-//! is an arc along the rim.
+//! is an arc of a circle concentric with the display, cut off short of the top and bottom.
 static void prv_draw_stack_line(GContext *ctx, const Layer *cell_layer, GRect bounds,
                                 int16_t row_index) {
   const NotificationShadeRow *above = notification_shade_row(&s_data->shade, row_index - 1);
   const NotificationShadeRow *below = notification_shade_row(&s_data->shade, row_index + 1);
-  const int16_t top = bounds.origin.y + ((above && above->in_stack) ? 0 : STACK_LINE_GAP);
-  const int16_t bottom =
-      bounds.origin.y + bounds.size.h - ((below && below->in_stack) ? 0 : STACK_LINE_GAP);
 #if PBL_ROUND
 #if PBL_COLOR
   graphics_context_set_fill_color(ctx, notification_style_secondary());
@@ -563,18 +565,27 @@ static void prv_draw_stack_line(GContext *ctx, const Layer *cell_layer, GRect bo
                                            ? notification_style_bg()
                                            : notification_style_fg());
 #endif
-  // A ring concentric with the screen in the middle, filled one pixel row at a time.
-  const int16_t screen_y = layer_convert_point_to_screen(cell_layer, GPointZero).y;
-  for (int16_t y = top; y < bottom; y++) {
-    const int16_t dy = screen_y + y - PBL_DISPLAY_HEIGHT / 2;
-    const int16_t from = prv_stack_arc_x(STACK_LINE_EDGE, dy);
-    int16_t to = prv_stack_arc_x(STACK_LINE_EDGE + STACK_LINE_WIDTH, dy);
-    if (to <= from) {
-      to = from + 1;
-    }
-    graphics_fill_rect(ctx, &GRect(from, y, to - from, 1));
+  // Each row draws its part of the arc, on past its ends into a neighbour in the stack, which
+  // clips it, so the parts join without a seam.
+  const GPoint origin = layer_convert_point_to_screen(cell_layer, GPointZero);
+  const int16_t top = origin.y + bounds.origin.y +
+                      ((above && above->in_stack) ? -STACK_LINE_WIDTH : STACK_LINE_GAP);
+  const int16_t bottom = origin.y + bounds.origin.y + bounds.size.h +
+                         ((below && below->in_stack) ? STACK_LINE_WIDTH : -STACK_LINE_GAP);
+  const int16_t outer = PBL_DISPLAY_WIDTH / 2 - STACK_LINE_EDGE;
+  const GSize display = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
+  int32_t angle_start;
+  int32_t angle_end;
+  if (menu_round_side_arc(display, outer - STACK_LINE_WIDTH / 2, top, bottom, false /* right */,
+                          STACK_LINE_REACH, &angle_start, &angle_end)) {
+    const GPoint center = GPoint(display.w / 2 - origin.x, display.h / 2 - origin.y);
+    graphics_fill_radial_capped_internal(ctx, center, outer - STACK_LINE_WIDTH, outer, angle_start,
+                                         angle_end);
   }
 #else
+  const int16_t top = bounds.origin.y + ((above && above->in_stack) ? 0 : STACK_LINE_GAP);
+  const int16_t bottom =
+      bounds.origin.y + bounds.size.h - ((below && below->in_stack) ? 0 : STACK_LINE_GAP);
   graphics_context_set_fill_color(ctx, notification_style_secondary());
   graphics_fill_rect(ctx, &GRect(STACK_LINE_EDGE, top, STACK_LINE_WIDTH, bottom - top));
 #endif
