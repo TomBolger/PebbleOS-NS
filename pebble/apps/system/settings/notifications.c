@@ -39,10 +39,11 @@ enum NotificationsItem {
   NotificationsItemVibeDelay,
   NotificationsItemBacklight,
   NotificationsItemGrouping,
-  NotificationsItemGroupBy,
-  NotificationsItemGroupingRange,
 #ifdef CONFIG_NOTIFICATION_MIRROR
   NotificationsItemOpenGroups,
+#else
+  NotificationsItemGroupBy,
+  NotificationsItemGroupingRange,
 #endif
   NotificationsItemStatusBarStyle,
   NotificationsItem_Count,
@@ -302,6 +303,9 @@ static void prv_status_bar_style_menu_push(SettingsNotificationsData *data) {
 // Group by
 ////////////////////////
 
+// A phone mirroring its shade stacks notifications itself and names their apps, so there is
+// nothing to choose: Group by and Range are left out.
+#ifndef CONFIG_NOTIFICATION_MIRROR
 static const char *s_group_by_labels[] = {
   /// Stack notifications by the app that posted them, as the phone does
   [NotificationGroupBy_App] = pbl_i18n_noop("App"),
@@ -366,6 +370,7 @@ static void prv_grouping_range_menu_push(SettingsNotificationsData *data) {
                             PBL_ARRAY_SIZE(s_grouping_range_labels), true /* icons_enabled */,
                             s_grouping_range_labels, data);
 }
+#endif
 
 // Menu Layer Callbacks
 ////////////////////////
@@ -374,14 +379,16 @@ static void prv_grouping_range_menu_push(SettingsNotificationsData *data) {
 // they are grouped by sender, so each is left out otherwise.
 static bool prv_item_is_shown(uint16_t item) {
   switch (item) {
-    case NotificationsItemGroupBy:
 #ifdef CONFIG_NOTIFICATION_MIRROR
     case NotificationsItemOpenGroups:
-#endif
+      return alerts_preferences_get_notification_grouping();
+#else
+    case NotificationsItemGroupBy:
       return alerts_preferences_get_notification_grouping();
     case NotificationsItemGroupingRange:
       return alerts_preferences_get_notification_grouping() &&
              (alerts_preferences_get_notification_group_by() == NotificationGroupBy_Sender);
+#endif
     default:
       return true;
   }
@@ -455,6 +462,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
                                                                 : pbl_i18n_noop("Off");
       break;
     }
+#ifndef CONFIG_NOTIFICATION_MIRROR
     case NotificationsItemGroupBy: {
       /// Notification settings item for what notifications are stacked by
       title = pbl_i18n_noop("Group by");
@@ -467,7 +475,7 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       subtitle = s_grouping_range_labels[prv_grouping_range_get_selection_index()];
       break;
     }
-#ifdef CONFIG_NOTIFICATION_MIRROR
+#else
     case NotificationsItemOpenGroups: {
       /// Notification settings item: open every section and stack of the notification list,
       /// keeping closed the ones closed by hand until they are empty
@@ -526,13 +534,14 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
     case NotificationsItemGrouping:
       alerts_preferences_set_notification_grouping(!alerts_preferences_get_notification_grouping());
       break;
+#ifndef CONFIG_NOTIFICATION_MIRROR
     case NotificationsItemGroupBy:
       prv_group_by_menu_push(data);
       break;
     case NotificationsItemGroupingRange:
       prv_grouping_range_menu_push(data);
       break;
-#ifdef CONFIG_NOTIFICATION_MIRROR
+#else
     case NotificationsItemOpenGroups:
       alerts_preferences_set_notification_open_groups(
           !alerts_preferences_get_notification_open_groups());

@@ -93,24 +93,27 @@ static bool prv_notif_item_iterator_callback(void *context, const CommonTimeline
 void notification_shade_init_with_prefs(NotificationShade *shade) {
   // Without grouping, notifications are listed one by one, newest first, as stock does
   const bool grouping = alerts_preferences_get_notification_grouping();
+  time_t window = 0;
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  // The phone stacks what its shade groups and names every app: the rest stack by app. Group by
+  // and Range are not offered, and what they hold is left alone for a build without the mirror.
+  const bool group_by_app = grouping;
+  const bool group_by_sender = false;
+  const bool sections = grouping;
+#else
   const bool group_by_app = grouping && alerts_preferences_get_notification_group_by_app();
   const NotificationGroupingRange range = alerts_preferences_get_notification_grouping_range();
   const bool group_by_sender =
       grouping && !group_by_app && (range != NotificationGroupingRange_Never);
-  time_t window = 0;
   if (range == NotificationGroupingRange_OneDay) {
     window = PBL_SEC_PER_DAY;
   } else if (range == NotificationGroupingRange_OneWeek) {
     window = 7 * PBL_SEC_PER_DAY;
   }
-  const time_t now = pbl_realtime();
-
-#ifdef CONFIG_NOTIFICATION_MIRROR
-  const bool sections = grouping;
-#else
   // Only a phone mirroring its shade files notifications in sections
   const bool sections = false;
 #endif
+  const time_t now = pbl_realtime();
   // Stacks are on whenever notifications are grouped by app or sender; the phone's own stacks
   // (AttributeIdStackId) take precedence.
   notification_shade_init(shade, sections, group_by_app || group_by_sender,
