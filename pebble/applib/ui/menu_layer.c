@@ -278,8 +278,23 @@ static void prv_wrap_stop(MenuLayer *menu_layer) {
 }
 
 #if PBL_ROUND
+static void prv_round_end_spaces(MenuLayer *menu_layer, int16_t *top, int16_t *bottom);
+
+//! Whether the list fits in its frame, \a frame_h tall, as it rests, so that it rests in one place
+//! whatever is selected: with the space a centre-focused list rests past its ends, or on its own
+//! for a list that slides, which stops at its ends
+static bool prv_wrap_fits(MenuLayer *menu_layer, int16_t frame_h, int16_t content_h) {
+  int16_t top_space = 0;
+  int16_t bottom_space = 0;
+  if (menu_layer->center_focused) {
+    prv_round_end_spaces(menu_layer, &top_space, &bottom_space);
+  }
+  return menu_round_list_fits(frame_h, content_h, top_space, bottom_space);
+}
+
 //! Selects \a index past the end the list moves to going \a down, or up, carrying on round the
-//! list as if it were a loop instead of scrolling back through it, see list_wrap.h
+//! list as if it were a loop instead of scrolling back through it, or, in a list that fits in the
+//! frame, bouncing the highlight straight to it, see list_wrap.h
 static void prv_wrap_around(MenuLayer *menu_layer, MenuIndex index, bool down) {
   // Whatever moves stops where it is, for the wrap to carry on from there
   prv_wrap_stop(menu_layer);
@@ -307,9 +322,11 @@ static void prv_wrap_around(MenuLayer *menu_layer, MenuIndex index, bool down) {
     .highlight_from_y = (int16_t)(highlight.origin.y + from_offset - to_offset),
     .highlight_from_h = highlight.size.h,
   };
-  const ListWrapLaps laps =
-      list_wrap_laps(down, scroll_layer->layer.frame.size.h,
-                     scroll_layer_get_content_size(scroll_layer).h, from_offset, to_offset);
+  const int16_t frame_h = scroll_layer->layer.frame.size.h;
+  const int16_t content_h = scroll_layer_get_content_size(scroll_layer).h;
+  const ListWrapLaps laps = prv_wrap_fits(menu_layer, frame_h, content_h)
+                                ? list_wrap_bounce(from_offset, to_offset)
+                                : list_wrap_laps(down, frame_h, content_h, from_offset, to_offset);
   menu_layer->wrap = wrap;
   if (!list_wrap_start(&wrap->list_wrap, laps, prv_wrap_update, prv_wrap_stopped, menu_layer)) {
     menu_layer->wrap = nullptr;
@@ -1283,13 +1300,14 @@ void menu_layer_update_proc(Layer *scroll_content_layer, GContext *ctx) {
 
 #if PBL_ROUND
   if (menu_layer->wrap) {
-    // Wrapping around: the lap the list lands on, then the one it leaves
+    // Wrapping around: the lap the list lands on, then the one it leaves, unless it bounces
     MenuLayerWrap *wrap = menu_layer->wrap;
     const int16_t content_h = scroll_layer_get_content_size(&menu_layer->scroll_layer).h;
     const int16_t shift = list_wrap_shift(&wrap->list_wrap);
     const int16_t shifts[] = {shift, shift + wrap->list_wrap.laps.loop};
     const MenuCellSpan starts[] = {menu_layer->cache.cursor, wrap->from};
-    for (unsigned i = 0; i < PBL_ARRAY_SIZE(shifts); i++) {
+    const unsigned num_laps = list_wrap_bounces(wrap->list_wrap.laps) ? 1 : PBL_ARRAY_SIZE(shifts);
+    for (unsigned i = 0; i < num_laps; i++) {
       if ((shifts[i] >= content_bottom_y) || (shifts[i] + content_h <= content_top_y)) {
         // Off the frame
         continue;

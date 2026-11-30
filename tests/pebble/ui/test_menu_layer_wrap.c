@@ -61,8 +61,10 @@ typedef struct MenuLayerWrap {
 
 #define NUM_ROWS 10
 
+static uint16_t s_num_rows;
+
 static uint16_t prv_get_num_rows(MenuLayer *menu_layer, uint16_t section_index, void *context) {
-  return NUM_ROWS;
+  return s_num_rows;
 }
 
 static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -72,6 +74,7 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell
 static MenuLayer s_menu_layer;
 
 void test_menu_layer_wrap__initialize(void) {
+  s_num_rows = NUM_ROWS;
   menu_layer_init(&s_menu_layer, &GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
   menu_layer_set_callbacks(&s_menu_layer, nullptr,
                            &(MenuLayerCallbacks){
@@ -144,4 +147,76 @@ void test_menu_layer_wrap__ends_stop_without_wrap_around(void) {
   menu_up_click_handler(nullptr, &s_menu_layer);
   cl_assert_equal_i(menu_layer_get_selected_index(&s_menu_layer).row, 0);
   cl_assert(s_menu_layer.wrap == nullptr);
+}
+
+//! Selects \a row as it rests and gives the content offset the list rests at with it
+static int16_t prv_rest_offset(uint16_t row) {
+  menu_layer_set_selected_index(&s_menu_layer, MenuIndex(0, row), MenuRowAlignCenter, false);
+  return prv_offset();
+}
+
+//! Whether a list of \a num_rows rests in one place whatever is selected
+static bool prv_list_stays_put(uint16_t num_rows) {
+  s_num_rows = num_rows;
+  menu_layer_reload_data(&s_menu_layer);
+  const int16_t first = prv_rest_offset(0);
+  for (uint16_t row = 1; row < num_rows; row++) {
+    if (prv_rest_offset(row) != first) {
+      return false;
+    }
+  }
+  return true;
+}
+
+//! Wraps a list of \a num_rows past its last row and back, checking that it bounces if, and only
+//! if, it rests in one place
+static void prv_check_wrap(uint16_t num_rows) {
+  const bool stays_put = prv_list_stays_put(num_rows);
+  for (int down = 0; down < 2; down++) {
+    const uint16_t from_row = down ? (num_rows - 1) : 0;
+    const uint16_t to_row = down ? 0 : (num_rows - 1);
+    menu_layer_set_selected_index(&s_menu_layer, MenuIndex(0, from_row), MenuRowAlignCenter, false);
+    const int16_t from_offset = prv_offset();
+    const int16_t from_highlight_y = prv_highlight_y();
+
+    (down ? menu_down_click_handler : menu_up_click_handler)(nullptr, &s_menu_layer);
+
+    cl_assert_equal_i(menu_layer_get_selected_index(&s_menu_layer).row, to_row);
+    cl_assert(s_menu_layer.wrap != nullptr);
+    const ListWrapLaps laps = s_menu_layer.wrap->list_wrap.laps;
+    cl_assert_equal_b(list_wrap_bounces(laps), stays_put);
+    // Either way the list starts where it was, and the highlight on the row left
+    cl_assert_equal_i(prv_offset() + laps.from_shift + (stays_put ? 0 : laps.loop), from_offset);
+    cl_assert_equal_i(prv_highlight_y(), from_highlight_y);
+    if (stays_put) {
+      // The rows stay put and the highlight goes straight to the row at the other end
+      cl_assert_equal_i(prv_offset(), from_offset);
+      cl_assert_equal_i(laps.from_shift, 0);
+    }
+    list_wrap_stop(&s_menu_layer.wrap->list_wrap);
+    cl_assert(s_menu_layer.wrap == nullptr);
+    cl_assert_equal_i(s_menu_layer.inverter.layer.frame.origin.y, s_menu_layer.selection.y);
+  }
+}
+
+void test_menu_layer_wrap__bounces_exactly_when_the_list_rests_in_one_place(void) {
+  // Short lists rest in one place and bounce, longer ones scroll and go round
+  cl_assert(prv_list_stays_put(2));
+  cl_assert(!prv_list_stays_put(NUM_ROWS));
+  for (uint16_t num_rows = 2; num_rows <= NUM_ROWS; num_rows++) {
+    prv_check_wrap(num_rows);
+  }
+}
+
+void test_menu_layer_wrap__the_longest_list_that_fits_bounces(void) {
+  // The longest list that rests in one place, filling the frame as far as it can, bounces; a row
+  // more and it scrolls, and goes round
+  uint16_t longest = 2;
+  while (prv_list_stays_put(longest + 1)) {
+    longest++;
+  }
+  cl_assert(prv_list_stays_put(longest));
+  prv_check_wrap(longest);
+  cl_assert(!prv_list_stays_put(longest + 1));
+  prv_check_wrap(longest + 1);
 }
