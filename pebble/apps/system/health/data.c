@@ -190,7 +190,7 @@ static time_t prv_day_noon(int days_ago) {
   return time_start_of_today() - days_ago * PBL_SEC_PER_DAY + PBL_SEC_PER_DAY / 2;
 }
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 //! Reads the walks and runs of the day \a days_ago days before today from its minutes, today's to
 //! now, none if the watch no longer has them
 static PBL_NOINLINE void prv_read_walks(int days_ago, int32_t day_steps, HealthSpans *walks_out) {
@@ -422,7 +422,7 @@ void health_data_update(HealthData *health_data) {
     prv_use_phone_last_night(health_data);
   }
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   // Last night's comes with the sessions; the nights before it are read once a day, when shown
   prv_read_deep_sleep(health_data, 1);
   health_data_update_walks(health_data);
@@ -651,7 +651,7 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
       .sleep_end = health_data->sleep_end,
       .typical_sleep = health_data->typical_sleep,
     };
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
     if (health_data->walks_read & 1) {
       day_out->walks = health_data->walks[0];
     }
@@ -666,7 +666,7 @@ void health_data_day_get(HealthData *health_data, int days_ago, HealthDayData *d
     .deep_sleep = PBL_MAX(health_data->deep_sleep_data[days_ago], 0),
   };
   prv_load_past_day(day_out);
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   health_data_read_past_deep_sleep(health_data);
   day_out->deep_sleep_spans = health_data->deep_sleep_spans[days_ago];
   // The minute file holds under a week of minutes, so only the days of the week can have walks

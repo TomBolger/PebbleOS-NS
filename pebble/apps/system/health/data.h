@@ -5,6 +5,8 @@
 
 #include <pbl/services/activity/activity.h>
 
+#include <applib/platform.h>
+
 typedef struct {
   int32_t sum;
   int32_t avg;
@@ -16,6 +18,10 @@ typedef struct {
   BasicHealthStats weekend;
   BasicHealthStats daily;
 } WeeklyStats;
+
+//! The Health app of the cards chosen on the orbit, round and on colour rect displays, for which
+//! the health data also finds when the walks and the deep sleep were; the stock cards elsewhere
+#define HEALTH_ORBIT_VIEW (PBL_ROUND || PBL_COLOR)
 
 //! Health data model
 typedef struct HealthData HealthData;
