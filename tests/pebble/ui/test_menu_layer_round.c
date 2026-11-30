@@ -285,6 +285,16 @@ void test_menu_layer_round__list_fits_up_to_filling_the_frame(void) {
   cl_assert(!menu_round_list_fits(260, 261, 0, 0));
 }
 
+void test_menu_layer_round__list_wraps_only_when_longer_than_the_frame(void) {
+  // Four and five rows of a round list fill the frame at most: they bounce
+  cl_assert(!menu_round_list_wraps(260, 4 * ROW_H));
+  cl_assert(!menu_round_list_wraps(260, 5 * ROW_H));
+  // Content exactly as tall as the frame bounces, a pixel more goes round
+  cl_assert(!menu_round_list_wraps(260, 260));
+  cl_assert(menu_round_list_wraps(260, 261));
+  cl_assert(menu_round_list_wraps(260, 6 * ROW_H));
+}
+
 void test_menu_layer_round__rest_offset_measures_from_the_selection(void) {
   // Content measured before the last row grew still ends the list at that row's bottom
   cl_assert_equal_i(menu_round_rest_offset(260, CONTENT_H - 10, 9 * ROW_H, ROW_H, 0, 0),
