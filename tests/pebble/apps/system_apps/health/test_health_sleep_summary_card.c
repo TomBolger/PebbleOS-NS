@@ -274,3 +274,71 @@ void test_health_sleep_summary_card__render_sleep_late_start_late_end1(void) {
   prv_create_card_and_render(&health_data);
   cl_check(gbitmap_pbi_eq(&s_ctx.dest_bitmap, TEST_PBI_FILE));
 }
+
+// Last night entered on the phone
+//////////////////////
+
+extern void prv_use_phone_last_night(HealthData *health_data);
+
+static time_t s_phone_start_utc;
+static time_t s_phone_end_utc;
+bool activity_get_phone_last_night(time_t *start_utc, time_t *end_utc) {
+  *start_utc = s_phone_start_utc;
+  *end_utc = s_phone_end_utc;
+  return s_phone_end_utc != 0;
+}
+
+bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans *history) {
+  history[0] = (ActivitySleepDeepSpans){.spans = {{60, 30}, {200, 30}}};
+  return true;
+}
+
+void test_health_sleep_summary_card__phone_last_night(void) {
+  const time_t saved_utc = pbl_realtime();
+  fake_rtc_init(0, s_now_utc + 18 * PBL_SEC_PER_HOUR);
+  const time_t midnight = time_util_get_midnight_of(s_now_utc);
+  HealthData health_data = {
+    .activity_sessions =
+        {
+          // The watch measured an afternoon's sleep, walked, and sleeps again tonight
+          {.type = ActivitySessionType_Sleep, .start_utc = midnight + 825 * 60, .length_min = 53},
+          {.type = ActivitySessionType_RestfulSleep,
+           .start_utc = midnight + 840 * 60,
+           .length_min = 10},
+          {.type = ActivitySessionType_Walk, .start_utc = midnight + 960 * 60, .length_min = 20},
+          {.type = ActivitySessionType_Sleep, .start_utc = midnight + 1290 * 60, .length_min = 40},
+        },
+    .num_activity_sessions = 4,
+  };
+
+  // Without one, the watch's sessions are drawn
+  prv_use_phone_last_night(&health_data);
+  cl_assert_equal_i(health_data.num_activity_sessions, 4);
+
+  // With one, its sleep from 23:00 to 4:00 and its deep sleep take the place of last night's
+  s_phone_start_utc = midnight - PBL_SEC_PER_HOUR;
+  s_phone_end_utc = midnight + 4 * PBL_SEC_PER_HOUR;
+  prv_use_phone_last_night(&health_data);
+  const ActivitySession *sessions = health_data.activity_sessions;
+  cl_assert_equal_i(health_data.num_activity_sessions, 5);
+  cl_assert_equal_i(sessions[0].type, ActivitySessionType_Walk);
+  cl_assert_equal_i(sessions[1].type, ActivitySessionType_Sleep);
+  cl_assert_equal_i(sessions[1].start_utc, midnight + 1290 * 60);
+  cl_assert_equal_i(sessions[2].type, ActivitySessionType_Sleep);
+  cl_assert_equal_i(sessions[2].start_utc, s_phone_start_utc);
+  cl_assert_equal_i(sessions[2].length_min, 300);
+  cl_assert_equal_i(sessions[3].type, ActivitySessionType_RestfulSleep);
+  cl_assert_equal_i(sessions[3].start_utc, s_phone_start_utc + 60 * 60);
+  cl_assert_equal_i(sessions[3].length_min, 30);
+  cl_assert_equal_i(sessions[4].start_utc, s_phone_start_utc + 200 * 60);
+
+  // One removed on the phone has none
+  s_phone_start_utc = 0;
+  health_data.num_activity_sessions = 2;
+  prv_use_phone_last_night(&health_data);
+  cl_assert_equal_i(health_data.num_activity_sessions, 2);
+  cl_assert_equal_i(sessions[0].type, ActivitySessionType_Walk);
+  cl_assert_equal_i(sessions[1].start_utc, midnight + 1290 * 60);
+  s_phone_end_utc = 0;
+  fake_rtc_init(0, saved_utc);
+}
