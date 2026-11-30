@@ -2,7 +2,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <pbl/fs/fs.h>
 #include <pbl/kernel/time.h>
@@ -28,8 +30,20 @@ int blob_db_insert(BlobDBId db_id, const uint8_t *key, int key_len, const uint8_
   return pbl_settings_set(nullptr, key, key_len, val, val_len);
 }
 
+static uint64_t s_uptime_ticks;
 uint64_t pbl_uptime_ticks(void) {
-  return 0;
+  return s_uptime_ticks;
+}
+
+//! Warnings logged, and the last one
+static int s_warnings;
+static char s_last_warning[160];
+void stub_log_internal(uint8_t log_level, const char *src_filename, int src_line_number,
+                       const char *fmt, va_list args) {
+  if (log_level == LOG_LEVEL_WARNING) {
+    s_warnings++;
+    vsnprintf(s_last_warning, sizeof(s_last_warning), fmt, args);
+  }
 }
 
 // Fakes
@@ -76,10 +90,11 @@ bool activity_phone_day_is_manual(int days_ago, bool sleep) {
 
 static int s_phone_days_count;
 static ActivityPhoneDay s_phone_day;
+static ActivityPhoneDayResult s_phone_day_result;
 ActivityPhoneDayResult activity_set_phone_day(const ActivityPhoneDay *day) {
   s_phone_days_count++;
   s_phone_day = *day;
-  return ActivityPhoneDayTaken;
+  return s_phone_day_result;
 }
 
 // Setup
@@ -93,6 +108,10 @@ void test_health_db__initialize(void) {
   s_manual_days[0] = s_manual_days[1] = 0;
   s_phone_days_count = 0;
   s_phone_day = (ActivityPhoneDay){};
+  s_phone_day_result = ActivityPhoneDayTaken;
+  s_uptime_ticks = 0;
+  s_warnings = 0;
+  s_last_warning[0] = '\0';
 }
 
 void test_health_db__cleanup(void) {
@@ -622,4 +641,36 @@ void test_health_db__day_history_entered_kept(void) {
   // Other days' still come through
   cl_assert_equal_i(prv_insert_day("saturday_sleepData", s_sleep_data, sizeof(s_sleep_data)), 0);
   cl_assert_equal_i(s_metric_updated_count, NUM_CURRENT_SLEEP_METRICS);
+}
+
+void test_health_db__day_history_not_taken_warns(void) {
+  // A day the watch did not take in full is warned of, with why
+  s_phone_day_result = ActivityPhoneDayHealthOff;
+  const DayHistory day = prv_day_history(2);
+  cl_assert_equal_i(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  cl_assert_equal_i(s_warnings, 1);
+  cl_assert(strstr(s_last_warning, "Phone day 2 ago dropped: Health is off, 0 more since"));
+
+  // Those soon after it are counted in the next warning, not each warned of
+  cl_assert_equal_i(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  s_phone_day_result = ActivityPhoneDayDeepWithoutSleep;
+  cl_assert_equal_i(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  cl_assert_equal_i(s_warnings, 1);
+  s_uptime_ticks += 10 * PBL_SEC_PER_MIN * PBL_TICK_HZ;
+  const DayHistory too_old = prv_day_history(ACTIVITY_HISTORY_DAYS);
+  cl_assert_equal_i(prv_insert_day("dayHistory_00", &too_old, sizeof(too_old)), 0);
+  cl_assert_equal_i(s_warnings, 2);
+  cl_assert(
+      strstr(s_last_warning, "Phone day 30 ago dropped: not a day kept, time zone?, 2 more since"));
+
+  // Partly taken
+  s_uptime_ticks += 10 * PBL_SEC_PER_MIN * PBL_TICK_HZ;
+  cl_assert_equal_i(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  cl_assert(strstr(s_last_warning, "Phone day 2 ago partly taken: deep sleep without sleep"));
+
+  // A day taken in full is not warned of
+  s_uptime_ticks += 10 * PBL_SEC_PER_MIN * PBL_TICK_HZ;
+  s_phone_day_result = ActivityPhoneDayTaken;
+  cl_assert_equal_i(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  cl_assert_equal_i(s_warnings, 3);
 }
