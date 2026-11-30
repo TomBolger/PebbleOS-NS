@@ -45,22 +45,27 @@
 //! 355 / 113, rounded
 #define HEALTH_ORBIT_LENGTH ((2 * 355 * HEALTH_ORBIT_BUBBLE_DISTANCE + 113 / 2) / 113)
 #else
-//! The tab at the top of the rect display: the round banner in small, a circle hanging off the
-//! top, the selected section's bubble in it below the up arrow
-#define HEALTH_TAB_RADIUS            40
-#define HEALTH_TAB_DEPTH             36
-//! The bubble in the tab, the gap clear of its edge at the bottom
+//! The tab at the top of the rect display: the round banner in small, a hexagon, flat sides top
+//! and bottom, its corners HEALTH_TAB_RADIUS from its center, its top just below the top of the
+//! display, a border round the selected section's bubble and the up arrow above it
+#define HEALTH_TAB_RADIUS            22
+#define HEALTH_TAB_DEPTH             40
+//! The bubble in the tab, centered in it
 #define HEALTH_ORBIT_SELECTED_RADIUS 11
 #define HEALTH_ORBIT_NOTCH_GAP       3
 //! Rows the bubbles in the tab are apart as they roll through it, one step of the orbit
-#define HEALTH_TAB_ROLL              (2 * HEALTH_TAB_RADIUS - HEALTH_TAB_DEPTH)
-//! Rows of the up arrow in the tab above the bubble, and of the down arrow above the bottom ring
-#define HEALTH_TAB_ARROW_TOP         2
+#define HEALTH_TAB_ROLL              30
+//! Rows of the up arrow in the tab above the bubble, and of the down arrow above the bottom track
+#define HEALTH_TAB_ARROW_TOP         3
 #define HEALTH_ARROW_HEIGHT          7
-#define HEALTH_ARROW_BOTTOM          24
-//! The rings round the rect bezel turn their corners about centers this far in from the display's
-//! edges, whatever their size, so the rings inside others keep as far from them all round
-#define HEALTH_RECT_RING_CORNER      25
+#define HEALTH_ARROW_BOTTOM          23
+//! The tracks round the rect bezel cut their corners at 45 degrees: an edge of a track this far in
+//! from the display's sides is cut along x + y = HEALTH_RECT_TRACK_CHAMFER plus it times the square
+//! root of two, measured from the corner, so the tracks inside others keep as far from them all
+//! round
+#define HEALTH_RECT_TRACK_CHAMFER    18
+//! Corner radius of the rect's pills, its rows, as the stock rect cards have
+#define HEALTH_RECT_CORNER_RADIUS    3
 #endif
 //! Distance along the orbit between the bubbles of neighbouring sections, which at rest are 42
 //! rows apart
@@ -141,43 +146,48 @@ int16_t health_orbit_wrap_offset(int16_t offset);
 //! \a display, above and below: as far as a line from its center turns across what shows of it.
 int32_t health_orbit_sidebar_reach(GSize display);
 #else
-//! Center of the circle the rect's tab is part of, above the top of the \a display
+//! Center of the rect's tab, and of the bubble at rest in it
 GPoint health_orbit_tab_center(GSize display);
 
-//! Center of the bubble at rest in the tab
-GPoint health_orbit_tab_bubble_center(GSize display);
+//! Half the width of the rect's tab on \a row, none past its top and bottom
+int16_t health_orbit_tab_half_width(GSize display, int16_t row);
 
-//! Length all the way round the middle of a ring round the rect bezel, \a outer in from the edge
-//! of the \a display and \a thickness thick, its corners round about the same centers whatever
-//! \a outer is
+//! Length all the way round the middle of a track round the rect bezel, \a outer in from the edge
+//! of the \a display and \a thickness thick, its corners cut at 45 degrees
 int32_t health_orbit_rect_ring_length(GSize display, int16_t outer, int16_t thickness);
 
-//! A piece of a band of a ring round the rect bezel: a box along one of its sides, or a corner of
-//! it about \a center from \a angle_from to \a angle_to, clockwise from the top
-typedef struct HealthRectRingPiece {
-  bool corner;
-  GRect box;
-  GPoint center;
-  int16_t inner_radius;
-  int16_t outer_radius;
-  int32_t angle_from;
-  int32_t angle_to;
-} HealthRectRingPiece;
+//! Most points of the outline of a stretch of a track: where it starts and ends and the eight bends
+//! of its cut corners it may run through, along its outside and back along its inside
+#define HEALTH_RECT_RING_MAX_POINTS 20
 
-//! Most pieces a stretch of a ring is in: its four sides, the top's two halves, and its corners
-#define HEALTH_RECT_RING_MAX_PIECES 9
+//! The outline of the band of a track round the rect bezel from \a from to \a to along its middle,
+//! clockwise from the top middle of the \a display, square across it at both ends, in pixels from
+//! the pixels' edges
+//! @return Number of points, none if the stretch is empty
+int health_orbit_rect_ring_band(GSize display, int16_t outer, int16_t thickness, int32_t from,
+                                int32_t to, GPoint points_out[]);
 
-//! The pieces of the band of a ring round the rect bezel from \a from to \a to along its middle,
-//! clockwise from the top middle of the \a display
-//! @return Number of pieces
-int health_orbit_rect_ring_pieces(GSize display, int16_t outer, int16_t thickness, int32_t from,
-                                  int32_t to, HealthRectRingPiece pieces_out[]);
-
-//! The point \a at along the middle of a ring round the rect bezel, as precise drawing has it, and
-//! the way the ring runs on there, as an angle clockwise from the top
-GPointPrecise health_orbit_rect_ring_point(GSize display, int16_t outer, int16_t thickness,
-                                           int32_t at, int32_t *angle_out);
+//! Where the band of a track round the rect bezel is \a at along its middle: across it from its
+//! outside, \a outer_out, to its inside, \a inner_out, in eighths of a pixel from the pixels' edges
+void health_orbit_rect_ring_across(GSize display, int16_t outer, int16_t thickness, int32_t at,
+                                   GPointPrecise *outer_out, GPointPrecise *inner_out);
 #endif
+
+//! Corner radius of a pill \a height tall: on round its ends are round, on rect its corners as the
+//! stock rect cards' boxes
+int16_t health_orbit_pill_radius(int16_t height);
+
+//! Most points of the outline of a bubble that is not a circle
+#define HEALTH_ORBIT_BUBBLE_MAX_POINTS 6
+
+//! The outline of a bubble \a radius big about \a center: none on round, where bubbles are circles;
+//! on rect a hexagon, flat sides top and bottom, its corners \a radius from its center, to sit in a
+//! honeycomb
+//! @return Number of points, 0 for a circle
+int health_orbit_bubble_outline(GPoint center, int16_t radius, GPoint points_out[]);
+
+//! Half the width across a bubble \a radius big \a dy from its middle, none past it
+int16_t health_orbit_bubble_half_width(int16_t radius, int16_t dy);
 
 //! Tip of the sidebar's notch with the sidebar turned by \a turn, as deep as it is there; on rect,
 //! the bottom of the tab, which does not turn.

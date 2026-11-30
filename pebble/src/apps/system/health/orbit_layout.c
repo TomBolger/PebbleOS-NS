@@ -142,6 +142,19 @@ static GRect prv_frame(GSize display, int16_t center_y, int16_t height) {
   return GRect(0, center_y - frame_h / 2, display.w, frame_h);
 }
 
+int16_t health_orbit_pill_radius(int16_t height) {
+  return height / 2;
+}
+
+int health_orbit_bubble_outline(GPoint center, int16_t radius, GPoint points_out[]) {
+  return 0;
+}
+
+int16_t health_orbit_bubble_half_width(int16_t radius, int16_t dy) {
+  const int32_t r = radius;
+  return (PBL_ABS(dy) < r) ? integer_sqrt(r * r - (int32_t)dy * dy) : 0;
+}
+
 bool health_orbit_pill(GSize display, int16_t center_y, int16_t height, MenuRoundShape *pill) {
   const GRect frame = prv_frame(display, center_y, height);
   return menu_round_pill(display, GRect(0, 0, display.w, display.h), frame, frame.size.h, 0, pill);
