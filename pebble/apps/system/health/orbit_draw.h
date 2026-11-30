@@ -80,6 +80,9 @@ const char *health_orbit_short_weekday(int wday, void *i18n_owner);
 void health_orbit_fill_outline(GContext *ctx, GRect box, int16_t radius, int16_t width,
                                GColor color);
 
+//! Fills a bubble \a radius big about \a center in \a color: a circle on round, a hexagon on rect
+void health_orbit_fill_bubble(GContext *ctx, GPoint center, int16_t radius, GColor color);
+
 //! Clips drawing to \a box, in the drawing box's coordinates, within the current clip
 //! @return The drawing state to restore with graphics_context_set_drawing_state()
 GDrawState health_orbit_clip(GContext *ctx, GRect box);

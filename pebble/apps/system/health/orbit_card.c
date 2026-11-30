@@ -21,6 +21,7 @@
 
 #include <applib/fonts/codepoint.h>
 #include <applib/fonts/fonts.h>
+#include <applib/graphics/gpath.h>
 #include <applib/graphics/graphics_circle.h>
 
 #if HEALTH_ORBIT_VIEW
@@ -58,16 +59,16 @@
 #define TODAY_PILL_W   124
 #define TODAY_PILL_H   24
 #else
-//! On rect the rings run round the bezel, how far in their outsides and insides are from it
+//! On rect the rings are tracks round the bezel, how far in their outsides and insides are from it
 #define CARD_RING_OUTER     3
 #define CARD_RING_THICKNESS 10
 #define CARD_INNER_RADIUS   (CARD_RING_OUTER + CARD_RING_THICKNESS)
 
 //! Rows of the Steps and Sleep cards, from the middle of the display, below the tab
-#define CARD_TITLE_Y        (-70)
+#define CARD_TITLE_Y        (-67)
 #define CARD_VALUE_Y        (-40)
-#define CARD_SUB_Y          (-14)
-#define CARD_PILL_Y         8
+#define CARD_SUB_Y          (-15)
+#define CARD_PILL_Y         5
 #define CARD_PILL_W         128
 #define CARD_PILL_H         22
 
@@ -76,10 +77,10 @@
 #define TODAY_RING_THICKNESS   8
 #define TODAY_INNER_RADIUS     (TODAY_SLEEP_RING_OUTER + TODAY_RING_THICKNESS)
 
-#define TODAY_DATE_Y   (-70)
-#define TODAY_STEPS_Y  (-38)
-#define TODAY_SLEEP_Y  (-4)
-#define TODAY_DETAIL_Y 24
+#define TODAY_DATE_Y   (-67)
+#define TODAY_STEPS_Y  (-37)
+#define TODAY_SLEEP_Y  (-3)
+#define TODAY_DETAIL_Y 25
 #define TODAY_PILL_Y   54
 #define TODAY_PILL_W   124
 #define TODAY_PILL_H   24
@@ -95,7 +96,7 @@
 //! Space between a bubble's text and its edge, and the rows of its value and unit from its middle
 #define BUBBLE_PADDING 3
 #define BUBBLE_VALUE_Y (-5)
-#define BUBBLE_UNIT_Y  11
+#define BUBBLE_UNIT_Y  PBL_IF_ROUND_ELSE(11, 10)
 
 //! The typical tick across a ring
 #define TICK_WIDTH 3
@@ -110,11 +111,13 @@ static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
   {48, -11},
 };
 #else
-#define BUBBLES_Y 50
+//! On rect, hexagons in a honeycomb: the middle one in the column between the others, half a
+//! hexagon lower, as far from each as the gap keeps
+#define BUBBLES_Y 48
 static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
-  {-52, -3},
-  {0, 3},
-  {52, -3},
+  {-37, -10},
+  {0, 11},
+  {37, -10},
 };
 #endif
 
@@ -159,14 +162,14 @@ static void prv_fill_pill(GContext *ctx, GPoint center, int16_t width, int16_t h
                           GColor color) {
   graphics_context_set_fill_color(ctx, color);
   const GRect box = GRect(center.x - width / 2, center.y - height / 2, width, height);
-  graphics_fill_round_rect(ctx, &box, height / 2, GCornersAll);
+  graphics_fill_round_rect(ctx, &box, health_orbit_pill_radius(height), GCornersAll);
 }
 
 //! Draws a pill with runs of text in it, widened if they need more room than \a width
 static void prv_draw_pill(GContext *ctx, GPoint center, int16_t width, int16_t height, GColor color,
                           const HealthOrbitRun *runs, int num_runs, int16_t gap) {
-  const int16_t needed =
-      health_orbit_runs_width(ctx, runs, num_runs, gap) + height + 2 * PILL_PADDING;
+  const int16_t needed = health_orbit_runs_width(ctx, runs, num_runs, gap) +
+                         2 * health_orbit_pill_radius(height) + 2 * PILL_PADDING;
   prv_fill_pill(ctx, center, PBL_MAX(width, needed), height, color);
   health_orbit_draw_runs(ctx, runs, num_runs, gap, center.x, center.y);
 }
@@ -185,15 +188,15 @@ static void prv_draw_bubble(GContext *ctx, GPoint center, int16_t radius,
   if (radius <= 0) {
     return;
   }
-  graphics_context_set_fill_color(ctx, bubble->color);
-  graphics_fill_circle(ctx, center, radius);
+  health_orbit_fill_bubble(ctx, center, radius, bubble->color);
   const GDrawState state =
       health_orbit_clip(ctx, GRect(center.x - radius, center.y - radius, 2 * radius, 2 * radius));
   // A value too wide for the bubble across the top of its capitals takes the smaller font
   const HealthOrbitRun value = {bubble->value, &health_orbit_font_gothic_18_bold, GColorWhite};
-  const int32_t r = HEALTH_ORBIT_CARD_BUBBLE_RADIUS;
   const int32_t cap_top = BUBBLE_VALUE_Y - (value.font->baseline - value.font->cap_top + 1) / 2;
-  const int16_t room = 2 * (integer_sqrt(r * r - cap_top * cap_top) - BUBBLE_PADDING);
+  const int16_t room =
+      2 *
+      (health_orbit_bubble_half_width(HEALTH_ORBIT_CARD_BUBBLE_RADIUS, cap_top) - BUBBLE_PADDING);
   const HealthOrbitFont *font = (health_orbit_run_width(ctx, &value) <= room)
                                     ? value.font
                                     : &health_orbit_font_gothic_14_bold;
@@ -392,46 +395,34 @@ static void prv_draw_tick(GContext *ctx, GSize display, const OrbitRing *ring, i
 //! Fills the band from \a from to \a to along it, square across it
 static void prv_fill_band_square(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
                                  int32_t to) {
-  HealthRectRingPiece pieces[HEALTH_RECT_RING_MAX_PIECES];
-  const int num_pieces =
-      health_orbit_rect_ring_pieces(display, ring->outer_radius, ring->thickness, from, to, pieces);
-  for (int i = 0; i < num_pieces; i++) {
-    const HealthRectRingPiece *piece = &pieces[i];
-    if (piece->corner) {
-      graphics_fill_radial_internal(ctx, piece->center, piece->inner_radius, piece->outer_radius,
-                                    piece->angle_from, piece->angle_to);
-    } else {
-      graphics_fill_rect(ctx, &piece->box);
-    }
+  GPoint points[HEALTH_RECT_RING_MAX_POINTS];
+  const int num_points =
+      health_orbit_rect_ring_band(display, ring->outer_radius, ring->thickness, from, to, points);
+  if (num_points > 0) {
+    GPath band = {.num_points = num_points, .points = points};
+    gpath_draw_filled(ctx, &band);
   }
 }
 
-//! A round end of the band at \a at, a disc as wide as the band
-static void prv_fill_cap(GContext *ctx, GSize display, const OrbitRing *ring, int32_t at) {
-  const GPointPrecise center =
-      health_orbit_rect_ring_point(display, ring->outer_radius, ring->thickness, at, nullptr);
-  const Fixed_S16_3 radius = {.raw_value = 4 * ring->thickness};
-  graphics_fill_radial_precise_internal(ctx, center, (Fixed_S16_3){}, radius, 0, TRIG_MAX_ANGLE);
-}
-
+//! The rect's tracks end square, not round as the round's rings do
 static void prv_fill_band(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
                           int32_t to) {
   prv_fill_band_square(ctx, display, ring, from, to);
-  prv_fill_cap(ctx, display, ring, from);
-  prv_fill_cap(ctx, display, ring, to);
 }
 
-//! Draws a tick across the band at \a at
+//! Draws a tick across the band at \a at, a pixel past it either side
 static void prv_draw_tick(GContext *ctx, GSize display, const OrbitRing *ring, int32_t at) {
-  int32_t angle;
-  const GPointPrecise point =
-      health_orbit_rect_ring_point(display, ring->outer_radius, ring->thickness, at, &angle);
-  // Out from the middle of the band and in, half the band and a pixel each way
-  const int32_t reach8 = 4 * ring->thickness + 8;
-  const int32_t dx8 = -(reach8 * cos_lookup(angle)) / TRIG_MAX_RATIO;
-  const int32_t dy8 = -(reach8 * sin_lookup(angle)) / TRIG_MAX_RATIO;
-  graphics_draw_line(ctx, GPoint((point.x.raw_value + dx8) / 8, (point.y.raw_value + dy8) / 8),
-                     GPoint((point.x.raw_value - dx8) / 8, (point.y.raw_value - dy8) / 8));
+  GPointPrecise outer;
+  GPointPrecise inner;
+  health_orbit_rect_ring_across(display, ring->outer_radius, ring->thickness, at, &outer, &inner);
+  const int32_t dx = inner.x.raw_value - outer.x.raw_value;
+  const int32_t dy = inner.y.raw_value - outer.y.raw_value;
+  const int32_t across = PBL_MAX(integer_sqrt(dx * dx + dy * dy), 1);
+  const int32_t ex = 8 * dx / across;
+  const int32_t ey = 8 * dy / across;
+  graphics_draw_line(ctx,
+                     GPoint((outer.x.raw_value - ex + 4) / 8, (outer.y.raw_value - ey + 4) / 8),
+                     GPoint((inner.x.raw_value + ex + 4) / 8, (inner.y.raw_value + ey + 4) / 8));
 }
 #endif
 
