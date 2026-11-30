@@ -976,14 +976,32 @@ typedef struct {
   ActivitySleepDeepSpans deep_spans;
 } ActivityPhoneDay;
 
+/** @brief What the watch did not take of a day of the phone's health history. */
+typedef enum {
+  /** All the watch takes of it was taken. */
+  ActivityPhoneDayTaken,
+  /** None: Health is off. */
+  ActivityPhoneDayHealthOff,
+  /** None: the history has not reached the day, as tracking has not run since before it. */
+  ActivityPhoneDayNotInHistory,
+  /** Its night: the settings file could not be opened. */
+  ActivityPhoneDayNoStorage,
+  /** Its deep sleep: the night has deep sleep but no sleep. */
+  ActivityPhoneDayDeepWithoutSleep,
+} ActivityPhoneDayResult;
+
 /**
  * @brief Take a day of the phone's health history.
  *
  * A night or movement entered on the phone replaces what the watch measured, also later, and is
- * kept over the phone's syncs of measured data. Other movement only raises the watch's totals,
- * and another night only fills in one the watch has no sleep for, before today.
+ * kept over the phone's syncs of measured data. Other movement only raises the watch's totals.
+ * Another night before today fills in the deep sleep the watch has none of: all of it, with its
+ * sleep and times, where the watch has no deep sleep of the night, or when it came, where the
+ * watch kept no stretches of it. A day that changes a past one posts a significant update.
+ *
+ * @return What was not taken, and why.
  */
-void activity_set_phone_day(const ActivityPhoneDay *day);
+ActivityPhoneDayResult activity_set_phone_day(const ActivityPhoneDay *day);
 
 /**
  * @brief Whether a day's night (@p sleep) or movement was entered on the phone.

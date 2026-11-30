@@ -3665,12 +3665,7 @@ void test_activity__phone_past_nights(void) {
   prv_assert_night(4, 300, 60, 23 * 60, 4 * 60);
   prv_assert_night_spans(4, s_phone_night_spans, PBL_ARRAY_SIZE(s_phone_night_spans));
 
-  // But leaves the watch's own, one entered on the phone, and last night alone
-  measured = prv_phone_night(5);
-  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
-  activity_set_phone_day(&measured);
-  prv_assert_night(5, 7 * 60, 0, 0, 0);
-  prv_assert_night_spans(5, nullptr, 0);
+  // But leaves one entered on the phone, and last night alone
   measured = prv_phone_night(3);
   measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
   measured.sleep_seconds = PBL_SEC_PER_HOUR;
@@ -3696,6 +3691,113 @@ void test_activity__phone_past_nights(void) {
   prv_assert_night(4, 300, 60, 23 * 60, 4 * 60);
   cl_assert(activity_phone_day_is_manual(4, true /* sleep */));
   cl_assert(!activity_phone_day_is_manual(30, true /* sleep */));
+}
+
+//! The watch's own night \a days_ago days ago: 7 hours, \a deep_min minutes of it deep
+static void prv_set_watch_night(int days_ago, int32_t deep_min) {
+  const struct {
+    ActivityMetric metric;
+    int32_t value;
+  } values[] = {
+    {ActivityMetricSleepTotalSeconds, 7 * PBL_SEC_PER_HOUR},
+    {ActivityMetricSleepRestfulSeconds, deep_min * PBL_SEC_PER_MIN},
+    {ActivityMetricSleepEnterAtSeconds, 22 * PBL_SEC_PER_HOUR},
+    {ActivityMetricSleepExitAtSeconds, 5 * PBL_SEC_PER_HOUR},
+  };
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(values); i++) {
+    activity_metrics_prv_set_metric_on_day(values[i].metric, days_ago, values[i].value,
+                                           ActivityMetricSetReplace);
+  }
+}
+
+//! Counts the significant updates posted
+static int s_significant_updates;
+static void prv_count_significant_updates(PebbleEvent *e) {
+  s_significant_updates += (e->type == PEBBLE_HEALTH_SERVICE_EVENT &&
+                            e->health_event.type == HealthEventSignificantUpdate);
+}
+
+void test_activity__phone_fills_in_deep_sleep(void) {
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+  fake_event_set_callback(prv_count_significant_updates);
+  s_significant_updates = 0;
+  ActivityPhoneDay measured;
+
+  // The watch measured 7 hours 5 nights ago, none of it deep: the phone's night, with its deep
+  // sleep, takes its place, its sleep and times with it
+  prv_set_watch_night(5, 0);
+  measured = prv_phone_night(5);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  cl_assert_equal_i(activity_set_phone_day(&measured), ActivityPhoneDayTaken);
+  prv_assert_night(5, 300, 60, 23 * 60, 4 * 60);
+  prv_assert_night_spans(5, s_phone_night_spans, PBL_ARRAY_SIZE(s_phone_night_spans));
+  cl_assert_equal_i(s_significant_updates, 1);
+  // Not a night entered on the phone: one entered later still replaces it
+  cl_assert(!activity_phone_day_is_manual(5, true /* sleep */));
+  // The same day again changes nothing
+  activity_set_phone_day(&measured);
+  cl_assert_equal_i(s_significant_updates, 1);
+
+  // 6 nights ago the watch has deep sleep, as its weekday records bring, but not when it came:
+  // the phone's stretches fill that in, its figures stay
+  prv_set_watch_night(6, 45);
+  measured = prv_phone_night(6);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  activity_set_phone_day(&measured);
+  prv_assert_night(6, 7 * 60, 45, 22 * 60, 5 * 60);
+  prv_assert_night_spans(6, s_phone_night_spans, PBL_ARRAY_SIZE(s_phone_night_spans));
+  cl_assert_equal_i(s_significant_updates, 2);
+
+  // 7 nights ago it kept when its own came: all of it stays the watch's
+  prv_set_watch_night(7, 45);
+  struct pbl_settings_file *file = activity_private_settings_open();
+  const uint16_t today = time_util_get_day(pbl_realtime());
+  const ActivitySettingsKey key = ActivitySettingsKeySleepDeepSpansFirst + (today - 7) % 30;
+  const ActivitySettingsSleepDeepSpans own = {.day = today - 7, .spans = {{{100, 45}}}};
+  cl_assert_equal_i(pbl_settings_set(file, &key, sizeof(key), &own, sizeof(own)), 0);
+  activity_private_settings_close(file);
+  measured = prv_phone_night(7);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  activity_set_phone_day(&measured);
+  prv_assert_night(7, 7 * 60, 45, 22 * 60, 5 * 60);
+  prv_assert_night_spans(7, (const uint16_t[][2]){{100, 45}}, 1);
+  cl_assert_equal_i(s_significant_updates, 2);
+
+  // 8 nights ago neither has deep sleep: the watch's night stays
+  prv_set_watch_night(8, 0);
+  measured = prv_phone_night(8);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  measured.deep_sleep_seconds = 0;
+  measured.deep_spans = (ActivitySleepDeepSpans){};
+  activity_set_phone_day(&measured);
+  prv_assert_night(8, 7 * 60, 0, 22 * 60, 5 * 60);
+  prv_assert_night_spans(8, nullptr, 0);
+  cl_assert_equal_i(s_significant_updates, 2);
+
+  // Deep sleep without sleep is not a night
+  measured = prv_phone_night(9);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  measured.sleep_seconds = 0;
+  cl_assert_equal_i(activity_set_phone_day(&measured), ActivityPhoneDayDeepWithoutSleep);
+  fake_event_set_callback(nullptr);
+}
+
+void test_activity__phone_day_not_taken(void) {
+  // Tracking last ran 3 days ago: the nights since have no place in the history yet
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+  activity_stop_tracking();
+  fake_sys_work_callbacks_invoke_pending();
+  fake_rtc_increment_time(3 * PBL_SEC_PER_DAY);
+  ActivityPhoneDay measured = prv_phone_night(2);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  cl_assert_equal_i(activity_set_phone_day(&measured), ActivityPhoneDayNotInHistory);
+  measured = prv_phone_night(4);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  cl_assert_equal_i(activity_set_phone_day(&measured), ActivityPhoneDayTaken);
+  measured.days_ago = ACTIVITY_HISTORY_DAYS;
+  cl_assert_equal_i(activity_set_phone_day(&measured), ActivityPhoneDayNotInHistory);
 }
 
 void test_activity__phone_movement(void) {

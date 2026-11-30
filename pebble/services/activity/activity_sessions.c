@@ -854,22 +854,24 @@ bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans 
   return success;
 }
 
-//! Keeps a night's deep sleep, unless it is kept already
-static void prv_keep_night_spans(struct pbl_settings_file *file, uint16_t night,
+//! Keeps a night's deep sleep, unless it is kept already, and returns whether it changed
+static bool prv_keep_night_spans(struct pbl_settings_file *file, uint16_t night,
                                  const ActivitySleepDeepSpans *spans) {
   ActivitySleepDeepSpans kept;
   if (prv_read_night(file, night, &kept) && !memcmp(&kept, spans, sizeof(kept))) {
-    return;
+    return false;
   }
   const ActivitySettingsSleepDeepSpans record = {.day = night, .spans = *spans};
   const ActivitySettingsKey key = prv_night_key(night);
   if (pbl_settings_set(file, &key, sizeof(key), &record, sizeof(record)) < 0) {
     PBL_LOG_ERR("Error saving a night's deep sleep");
+    return false;
   }
+  return true;
 }
 
-//! Sets a past night's totals and times
-static void prv_set_night_metrics(const ActivityPhoneDay *day) {
+//! Sets a past night's totals and times, and returns whether they changed
+static bool prv_set_night_metrics(const ActivityPhoneDay *day) {
   const struct {
     ActivityMetric metric;
     int32_t value;
@@ -879,15 +881,18 @@ static void prv_set_night_metrics(const ActivityPhoneDay *day) {
     {ActivityMetricSleepEnterAtSeconds, prv_minute_of_day(day->sleep_start_utc) * PBL_SEC_PER_MIN},
     {ActivityMetricSleepExitAtSeconds, prv_minute_of_day(day->sleep_end_utc) * PBL_SEC_PER_MIN},
   };
+  bool changed = false;
   for (size_t i = 0; i < PBL_ARRAY_SIZE(values); i++) {
-    activity_metrics_prv_set_metric_on_day(values[i].metric, day->days_ago, values[i].value,
-                                           ActivityMetricSetReplace);
+    changed |= activity_metrics_prv_set_metric_on_day(values[i].metric, day->days_ago,
+                                                      values[i].value, ActivityMetricSetReplace);
   }
+  return changed;
 }
 
-static void prv_set_phone_movement(const ActivityPhoneDay *day) {
+//! Sets a day's movement, and returns whether it changed
+static bool prv_set_phone_movement(const ActivityPhoneDay *day) {
   if (!(day->flags & ACTIVITY_PHONE_DAY_MOVEMENT)) {
-    return;
+    return false;
   }
   // Only movement entered on the phone can lower what the watch counted of a past day
   const ActivityMetricSetMode mode =
@@ -904,31 +909,83 @@ static void prv_set_phone_movement(const ActivityPhoneDay *day) {
     {ActivityMetricActiveKCalories, day->active_kcalories},
     {ActivityMetricDistanceMeters, day->distance_meters},
   };
+  bool changed = false;
   for (size_t i = 0; i < PBL_ARRAY_SIZE(values); i++) {
-    activity_metrics_prv_set_metric_on_day(values[i].metric, day->days_ago,
-                                           (int32_t)PBL_MIN(values[i].value, INT32_MAX), mode);
+    changed |= activity_metrics_prv_set_metric_on_day(
+        values[i].metric, day->days_ago, (int32_t)PBL_MIN(values[i].value, INT32_MAX), mode);
   }
+  return changed;
 }
 
-//! Whether the watch has sleep for a night before today
-static bool prv_watch_has_night(struct pbl_settings_file *file, uint16_t night) {
+//! Reads a past night's minutes of sleep and deep sleep in the history, false if the history has
+//! not reached it
+static bool prv_read_watch_night(struct pbl_settings_file *file, uint16_t night,
+                                 uint32_t *total_min_out, uint32_t *deep_min_out) {
   // The history's index 0 is the last day tracking ran
   const int index = activity_private_state()->cur_day_index - night;
   if (index <= 0 || index >= ACTIVITY_HISTORY_DAYS) {
-    return index <= 0;
+    return false;
   }
-  const ActivitySettingsKey key = ActivitySettingsKeySleepTotalMinutesHistory;
-  ActivitySettingsValueHistory history = {};
-  pbl_settings_get(file, &key, sizeof(key), &history, sizeof(history));
-  return history.values[index] > 0;
+  const ActivitySettingsKey keys[] = {
+    ActivitySettingsKeySleepTotalMinutesHistory,
+    ActivitySettingsKeySleepDeepMinutesHistory,
+  };
+  uint32_t *values_out[] = {total_min_out, deep_min_out};
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(keys); i++) {
+    ActivitySettingsValueHistory history = {};
+    pbl_settings_get(file, &keys[i], sizeof(keys[i]), &history, sizeof(history));
+    *values_out[i] = history.values[index];
+  }
+  return true;
 }
 
-void activity_set_phone_day(const ActivityPhoneDay *day) {
-  if (!activity_is_initialized() || day->days_ago >= ACTIVITY_HISTORY_DAYS) {
-    return;
+//! Fills in what the watch has none of from a measured night of the phone's before today: the
+//! night, where the watch has no deep sleep of it, so its sleep, times and deep sleep stay one
+//! night's, or when its deep sleep came, where the watch kept no stretches of it. Returns whether
+//! the history has reached the night; sets whether the night's totals are to be set.
+static bool prv_fill_in_night(struct pbl_settings_file *file, uint16_t night,
+                              const ActivityPhoneDay *day, const ActivitySleepDeepSpans *spans,
+                              bool *set_metrics_out, bool *changed_out) {
+  uint32_t total_min, deep_min;
+  if (!prv_read_watch_night(file, night, &total_min, &deep_min)) {
+    return false;
   }
-  prv_set_phone_movement(day);
+  const bool phone_has_deep =
+      (day->deep_sleep_seconds >= PBL_SEC_PER_MIN) || spans->spans[0].length_min;
+  ActivitySleepDeepSpans kept;
+  if (!deep_min && (!total_min || phone_has_deep)) {
+    *changed_out |= prv_keep_night_spans(file, night, spans);
+    *set_metrics_out = true;
+  } else if (spans->spans[0].length_min &&
+             (!prv_read_night(file, night, &kept) || !kept.spans[0].length_min)) {
+    *changed_out |= prv_keep_night_spans(file, night, spans);
+  }
+  return true;
+}
 
+static void prv_post_significant_update(void) {
+  PebbleEvent e = {
+    .type = PEBBLE_HEALTH_SERVICE_EVENT,
+    .health_event = {
+      .type = HealthEventSignificantUpdate,
+      .data.significant_update = {
+        .day_id = activity_private_state()->cur_day_index,
+      },
+    },
+  };
+  event_put(&e);
+}
+
+ActivityPhoneDayResult activity_set_phone_day(const ActivityPhoneDay *day) {
+  if (!activity_is_initialized()) {
+    return ActivityPhoneDayHealthOff;
+  }
+  if (day->days_ago >= ACTIVITY_HISTORY_DAYS) {
+    return ActivityPhoneDayNotInHistory;
+  }
+  bool changed = prv_set_phone_movement(day);
+
+  ActivityPhoneDayResult result = ActivityPhoneDayTaken;
   ActivityState *state = activity_private_state();
   pbl_mutex_lock(&state->mutex, PBL_FOREVER);
   {
@@ -943,9 +1000,14 @@ void activity_set_phone_day(const ActivityPhoneDay *day) {
       const ActivitySleepDeepSpan *span = &day->deep_spans.spans[i];
       prv_add_deep_span(&spans, span->start_min, span->start_min + span->length_min);
     }
+    if (!day->sleep_seconds &&
+        (day->deep_sleep_seconds >= PBL_SEC_PER_MIN || day->deep_spans.spans[0].length_min)) {
+      result = ActivityPhoneDayDeepWithoutSleep;
+    }
 
     struct pbl_settings_file *file = activity_private_settings_open();
     if (!file) {
+      result = ActivityPhoneDayNoStorage;
       goto unlock;
     }
     ActivitySettingsPhoneNight kept = {};
@@ -967,26 +1029,26 @@ void activity_set_phone_day(const ActivityPhoneDay *day) {
         }
       }
       if (manual_sleep) {
-        prv_keep_night_spans(file, night, &spans);
+        changed |= prv_keep_night_spans(file, night, &spans);
         set_metrics = day->days_ago > 0;
       }
       if (day->days_ago == 0) {
         state->phone_night = record;
       }
     } else if ((day->flags & ACTIVITY_PHONE_DAY_SLEEP) && day->days_ago > 0 && !kept_manual_sleep &&
-               !prv_watch_has_night(file, night)) {
-      // A night the watch has no sleep for, such as one it was not worn or kept for
-      prv_keep_night_spans(file, night, &spans);
-      set_metrics = true;
+               !prv_fill_in_night(file, night, day, &spans, &set_metrics, &changed)) {
+      result = ActivityPhoneDayNotInHistory;
     }
     activity_private_settings_close(file);
+    PBL_LOG_DBG("Phone day %" PRIu16 " ago, flags 0x%" PRIx16 ": night %s", day->days_ago,
+                day->flags, set_metrics ? "taken" : (changed ? "changed" : "unchanged"));
 
     if (set_metrics) {
       if (manual_sleep && !day->sleep_seconds) {
         const ActivityPhoneDay none = {.days_ago = day->days_ago};
-        prv_set_night_metrics(&none);
+        changed |= prv_set_night_metrics(&none);
       } else {
-        prv_set_night_metrics(day);
+        changed |= prv_set_night_metrics(day);
       }
     }
     if (day->days_ago == 0 && manual_sleep) {
@@ -999,6 +1061,11 @@ void activity_set_phone_day(const ActivityPhoneDay *day) {
   }
 unlock:
   pbl_mutex_unlock(&state->mutex);
+  // Apps reading the history, such as Health, read the day again
+  if (changed && day->days_ago > 0) {
+    prv_post_significant_update();
+  }
+  return result;
 }
 
 bool activity_phone_day_is_manual(int days_ago, bool sleep) {
