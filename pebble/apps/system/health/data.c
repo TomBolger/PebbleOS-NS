@@ -423,8 +423,10 @@ void health_data_update(HealthData *health_data) {
   }
 
 #if PBL_ROUND
-  // Last night's comes with the sessions; the nights before it are read once a day, when shown
-  prv_read_deep_sleep(health_data, 1);
+  // Last night's comes with the sessions; the nights before it are read once a day, when shown,
+  // and again with an update, as one of them may have come from the phone
+  const bool past_read = (health_data->deep_sleep_midnight == time_start_of_today());
+  prv_read_deep_sleep(health_data, past_read ? HEALTH_DATA_NUM_DAYS : 1);
   health_data_update_walks(health_data);
 #endif
 
