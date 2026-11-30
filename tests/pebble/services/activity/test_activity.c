@@ -3693,6 +3693,40 @@ void test_activity__phone_past_nights(void) {
   cl_assert(!activity_phone_day_is_manual(30, true /* sleep */));
 }
 
+void test_activity__night_is_the_day_it_ends(void) {
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+
+  // Asleep from 9:00 to 11:45 PM, awake 20 minutes, asleep again from 12:05 to 7:00 AM: both
+  // stretches are the night that ends today, one night, the 20 minutes awake not counted
+  prv_add_sleep_session(ActivitySessionType_Sleep, -180, 165);
+  prv_add_sleep_session(ActivitySessionType_Sleep, 5, 415);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 65, 30);
+  // A nap that ends at 5 PM is today's too, without moving when the night ended
+  prv_add_sleep_session(ActivitySessionType_Nap, 16 * 60 + 30, 30);
+  prv_feed_canned_accel_data(PBL_SEC_PER_MIN, 0, ActivitySleepStateAwake);
+  prv_assert_night(0, 165 + 415 + 30, 30, 21 * 60, 7 * 60);
+  prv_assert_night_spans(0, (const uint16_t[][2]){{165 + 60, 30}}, 1);
+
+  // Sleep that ends at 8:59 PM is today's, sleep that ends at 9:01 PM tomorrow's
+  fake_rtc_increment_time(6 * PBL_SEC_PER_HOUR);
+  prv_add_sleep_session(ActivitySessionType_Sleep, 19 * 60, 119);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 19 * 60 + 30, 20);
+  prv_add_sleep_session(ActivitySessionType_Sleep, 21 * 60 + 1, 90);
+  prv_add_sleep_session(ActivitySessionType_RestfulSleep, 21 * 60 + 10, 25);
+  prv_feed_canned_accel_data(PBL_SEC_PER_MIN, 0, ActivitySleepStateAwake);
+  prv_assert_night(0, 165 + 415 + 30 + 119, 30 + 20, 21 * 60, 20 * 60 + 59);
+  prv_assert_night_spans(0, (const uint16_t[][2]){{165 + 60, 30}, {165 + 415 + 30 + 30, 20}}, 2);
+
+  // At midnight both are kept as they were, and tonight's sleep is the new day's
+  prv_advance_by_days(1);
+  prv_assert_night(1, 165 + 415 + 30 + 119, 30 + 20, 21 * 60, 20 * 60 + 59);
+  prv_assert_night_spans(1, (const uint16_t[][2]){{165 + 60, 30}, {165 + 415 + 30 + 30, 20}}, 2);
+  prv_feed_canned_accel_data(PBL_SEC_PER_MIN, 0, ActivitySleepStateAwake);
+  prv_assert_night(0, 90, 25, 21 * 60 + 1, 22 * 60 + 31);
+  prv_assert_night_spans(0, (const uint16_t[][2]){{9, 25}}, 1);
+}
+
 //! The watch's own night \a days_ago days ago: 7 hours, \a deep_min minutes of it deep
 static void prv_set_watch_night(int days_ago, int32_t deep_min) {
   const struct {
