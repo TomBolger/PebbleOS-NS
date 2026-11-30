@@ -371,6 +371,15 @@ pbl_clar_test(test_health_orbit_layout
   PLATFORMS gabbro
 )
 
+pbl_clar_test(test_health_orbit_layout_rect
+  SOURCES
+    pebble/applib/graphics/gtypes.c
+    pebble/applib/ui/menu_layer_round.c
+    pebble/apps/system/health/orbit_layout.c
+    pebble/apps/system/health/orbit_layout_rect.c
+  PLATFORMS emery
+)
+
 pbl_clar_test(test_health_orbit_view
   MODULES resources graphics_bitdepth gdraw text_render png time
   SOURCES
