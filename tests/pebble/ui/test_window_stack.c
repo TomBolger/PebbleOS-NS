@@ -1441,6 +1441,8 @@ void test_window_stack__modal_pop_transitions_to_lower_stack(void) {
 
   window_stack_remove(lower, false);
   window_destroy(lower);
+  // The modal manager keeps what it last saw, which the next test starts from
+  modal_manager_event_loop_upkeep();
 }
 
 // Down to a discreet modal, as to the app, the compositor transitions and the window stacks do not
@@ -1464,4 +1466,5 @@ void test_window_stack__modal_pop_to_discreet_leaves_it_to_compositor(void) {
   window_stack_remove(discreet, false);
   window_destroy(discreet);
   window_destroy(upper);
+  modal_manager_event_loop_upkeep();
 }
