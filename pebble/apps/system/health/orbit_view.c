@@ -636,13 +636,42 @@ static void prv_fill_sidebar(GContext *ctx, GSize display, int32_t turn,
 #endif
 
 //! The Today icon: its two rings, small
-static void prv_draw_today_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
-  graphics_context_set_fill_color(ctx, color);
+//! One of the rect's Today icon's tracks: a hexagon's band \a thickness thick inside \a radius,
+//! open from \a sweep clockwise from the top round to it, over \a bg
+static void prv_fill_hexagon_track(GContext *ctx, GPoint center, int16_t radius, int16_t thickness,
+                                   int32_t sweep, GColor color, GColor bg) {
+  health_orbit_fill_bubble(ctx, center, radius, color);
+  health_orbit_fill_bubble(ctx, center, radius - thickness, bg);
+  // The open stretch, cut out of it from the center, just past its corners
+  const int32_t reach = radius + 1;
+  GPoint gap[5] = {center};
+  for (int i = 0; i < 4; i++) {
+    const int32_t angle = sweep + ((TRIG_MAX_ANGLE - sweep) * i) / 3;
+    gap[i + 1] = GPoint(center.x + (reach * sin_lookup(angle)) / TRIG_MAX_RATIO,
+                        center.y - (reach * cos_lookup(angle)) / TRIG_MAX_RATIO);
+  }
+  graphics_context_set_fill_color(ctx, bg);
+  GPath path = {.num_points = PBL_ARRAY_SIZE(gap), .points = gap};
+  gpath_draw_filled(ctx, &path);
+}
+
+//! The Today icon: its two rings, small, over \a bg; on rect, as the bubbles are, two hexagons'
+static void prv_draw_today_icon(GContext *ctx, GPoint center, int16_t radius, GColor color,
+                                GColor bg) {
   const int16_t outer = radius / 2;
   const int16_t thickness = 3;
+  const int16_t inner = outer - thickness - 2;
+  GPoint outline[HEALTH_ORBIT_BUBBLE_MAX_POINTS];
+  if (health_orbit_bubble_outline(center, outer, outline) > 0) {
+    prv_fill_hexagon_track(ctx, center, outer, thickness, TRIG_MAX_ANGLE * 78 / 100, color, bg);
+    if (inner > thickness) {
+      prv_fill_hexagon_track(ctx, center, inner, thickness, TRIG_MAX_ANGLE * 86 / 100, color, bg);
+    }
+    return;
+  }
+  graphics_context_set_fill_color(ctx, color);
   graphics_fill_radial_capped_internal(ctx, center, outer - thickness, outer, 0,
                                        TRIG_MAX_ANGLE * 78 / 100);
-  const int16_t inner = outer - thickness - 2;
   if (inner > thickness) {
     graphics_fill_radial_capped_internal(ctx, center, inner - thickness, inner, 0,
                                          TRIG_MAX_ANGLE * 86 / 100);
@@ -829,7 +858,8 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
       return;
     }
 #endif
-    prv_draw_today_icon(ctx, center, radius * 2 - radius / 10, color);
+    prv_draw_today_icon(ctx, center, radius * 2 - radius / 10, color,
+                        selected ? GColorWhite : GColorBlack);
     return;
   }
 #if PBL_ROUND
@@ -867,12 +897,10 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
 //! A day's bubble: its weekday in two letters, or a dot for today
 static void prv_draw_day_bubble(GContext *ctx, HealthOrbitView *view, int day, GPoint center,
                                 int16_t radius, bool selected) {
-  graphics_context_set_fill_color(ctx, selected ? GColorWhite : GColorBlack);
-  graphics_fill_circle(ctx, center, radius);
+  health_orbit_fill_bubble(ctx, center, radius, selected ? GColorWhite : GColorBlack);
   const GColor color = health_orbit_section_color(view->section);
   if (day == 0) {
-    graphics_context_set_fill_color(ctx, color);
-    graphics_fill_circle(ctx, center, radius / 3);
+    health_orbit_fill_bubble(ctx, center, radius / 3, color);
     return;
   }
   struct pbl_tm local_tm;
@@ -969,7 +997,9 @@ static void prv_get_week_rows(HealthOrbitView *view,
     }
     const GPoint start = view->row_start[i];
     const int16_t h = rows_out[i].box.size.h;
-    const MenuRoundShape ball = {GRect(start.x - h / 2, start.y - h / 2, h, h), h / 2};
+    const MenuRoundShape ball = {
+      GRect(start.x - h / 2, start.y - h / 2, h, h), health_orbit_pill_radius(h)
+    };
     const int32_t length = prv_row_path_length(view, i);
     rows_out[i] = menu_round_morph(&ball, &rows_out[i], (travel * 1000) / PBL_MAX(length, 1));
   }
@@ -1074,9 +1104,9 @@ static GColor prv_tab_color(HealthOrbitView *view, int16_t row) {
                                       : health_orbit_section_color(view->sidebar_from);
 }
 
-//! The tab: the round banner in small, in the section's color sweeping in over the last's from the
-//! side its bubble comes in from, the bubbles rolling through it as the orbit turns, as through a
-//! window: shown down to the bubble's bottom at rest, where the tab is still wider than a bubble
+//! The tab: the round banner in small, a hexagon round the bubble, in the section's color sweeping
+//! in over the last's from the side its bubble comes in from, the bubbles rolling through it as
+//! the orbit turns, as through a window: shown within the rows the tab is wider than a bubble on
 static void prv_draw_tab(GContext *ctx, HealthOrbitView *view, GSize display) {
   graphics_context_set_antialiased(ctx, true);
   const GPoint center = health_orbit_tab_center(display);
@@ -1092,15 +1122,15 @@ static void prv_draw_tab(GContext *ctx, HealthOrbitView *view, GSize display) {
       continue;
     }
     const GDrawState state = health_orbit_clip(ctx, part);
-    graphics_context_set_fill_color(ctx, (half == new_below) ? color : from);
-    graphics_fill_circle(ctx, center, HEALTH_TAB_RADIUS);
+    health_orbit_fill_bubble(ctx, center, HEALTH_TAB_RADIUS, (half == new_below) ? color : from);
     graphics_context_set_drawing_state(ctx, state);
   }
 
   // The bubbles show in the tab, the string of the sections' and the days' as on round, of each
   // only those the orbit is between, the rest being out of the tab's sight
-  const GDrawState state =
-      health_orbit_clip(ctx, GRect(0, 0, display.w, HEALTH_TAB_DEPTH - HEALTH_ORBIT_NOTCH_GAP + 1));
+  const int16_t top = 2 * center.y - HEALTH_TAB_DEPTH;
+  const GDrawState state = health_orbit_clip(
+      ctx, GRect(0, top, display.w, HEALTH_TAB_DEPTH - HEALTH_ORBIT_NOTCH_GAP + 1 - top));
   const int16_t length = prv_orbit_length(view);
   const int16_t swap = prv_swap(view);
   for (int i = 0; view->swap < swap && i < view->num_sections; i++) {

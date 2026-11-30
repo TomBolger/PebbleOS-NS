@@ -161,12 +161,14 @@ static void prv_draw_row(GContext *ctx, const HealthOrbitWeekStyle *style,
   const int index = week->first_day + row;
   const GRect box = pill->box;
   const int16_t h = box.size.h;
+  // The text keeps clear of the pill's ends
+  const int16_t end = health_orbit_pill_radius(h);
   prv_fill_round_rect(ctx, box, pill->radius, style->track);
 
   // The fill keeps clear of the value unless the day is full
   const HealthOrbitRun value = {day->value_text, &health_orbit_font_gothic_14_bold, GColorWhite};
   const int16_t value_width = health_orbit_run_width(ctx, &value);
-  const int16_t usable = box.size.w - value_width - h / 2 - ROW_VALUE_GAP;
+  const int16_t usable = box.size.w - value_width - end - ROW_VALUE_GAP;
   if (week->full > 0 && day->value > 0) {
     const int16_t fill = (day->value >= week->full)
                              ? box.size.w
@@ -193,10 +195,10 @@ static void prv_draw_row(GContext *ctx, const HealthOrbitWeekStyle *style,
   const GDrawState state = health_orbit_clip(ctx, box);
   const int16_t mid_y = box.origin.y + h / 2;
   const HealthOrbitRun label = {day->label, &health_orbit_font_gothic_14_bold, GColorWhite};
-  const int16_t label_left = box.origin.x + h / 2 + ROW_TEXT_INSET;
+  const int16_t label_left = box.origin.x + end + ROW_TEXT_INSET;
   health_orbit_draw_runs(ctx, &label, 1, 0, label_left + health_orbit_run_width(ctx, &label) / 2,
                          mid_y);
-  const int16_t value_right = grect_get_max_x(&box) - h / 2 - ROW_TEXT_INSET;
+  const int16_t value_right = grect_get_max_x(&box) - end - ROW_TEXT_INSET;
   health_orbit_draw_runs(ctx, &value, 1, 0, value_right - value_width / 2, mid_y);
   if (crown && index == week->best && day->value > 0) {
     const GSize size = gdraw_command_image_get_bounds_size(crown);

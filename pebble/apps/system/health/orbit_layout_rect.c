@@ -2,8 +2,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 //! @file orbit_layout_rect.c
-//! The rect's geometry for orbit_layout.h: the tab at the top in place of the sidebar, the rings
-//! round the rect bezel, and the rows across the display.
+//! The rect's geometry for orbit_layout.h: the tab at the top in place of the sidebar, the tracks
+//! round the rect bezel, hexagons for bubbles, and the rows across the display.
 
 #include "orbit_layout.h"
 
@@ -12,20 +12,55 @@
 
 #if !PBL_ROUND
 
-#define QUARTER_TURN (TRIG_MAX_ANGLE / 4)
+//! The square roots of three and of two, over 256 and 128
+#define SQRT3_256 443
+#define SQRT2_128 181
 
 //! \a num / \a den rounded to the nearest integer
 static int32_t prv_round_div(int64_t num, int64_t den) {
   return (int32_t)((num >= 0) ? ((num + den / 2) / den) : -((-num + den / 2) / den));
 }
 
-GPoint health_orbit_tab_center(GSize display) {
-  return GPoint(display.w / 2, HEALTH_TAB_DEPTH - HEALTH_TAB_RADIUS);
+//! Half the height of a hexagon, flat sides top and bottom, its corners \a radius from its center
+static int32_t prv_hexagon_half_height(int32_t radius) {
+  return prv_round_div(radius * SQRT3_256, 2 * 256);
 }
 
-GPoint health_orbit_tab_bubble_center(GSize display) {
-  return GPoint(display.w / 2,
-                HEALTH_TAB_DEPTH - HEALTH_ORBIT_NOTCH_GAP - HEALTH_ORBIT_SELECTED_RADIUS);
+GPoint health_orbit_tab_center(GSize display) {
+  return GPoint(display.w / 2, HEALTH_TAB_DEPTH - prv_hexagon_half_height(HEALTH_TAB_RADIUS));
+}
+
+int16_t health_orbit_tab_half_width(GSize display, int16_t row) {
+  const GPoint center = health_orbit_tab_center(display);
+  // The widest of the row, from its top to its bottom
+  const int32_t dy = PBL_MIN(PBL_ABS(row - center.y), PBL_ABS(row + 1 - center.y));
+  return health_orbit_bubble_half_width(HEALTH_TAB_RADIUS, dy);
+}
+
+int16_t health_orbit_pill_radius(int16_t height) {
+  return PBL_MIN(HEALTH_RECT_CORNER_RADIUS, height / 2);
+}
+
+int health_orbit_bubble_outline(GPoint center, int16_t radius, GPoint points_out[]) {
+  // Clockwise from the right corner
+  const int16_t half = prv_round_div(radius, 2);
+  const int16_t h = prv_hexagon_half_height(radius);
+  const GPoint corners[HEALTH_ORBIT_BUBBLE_MAX_POINTS] = {
+    {radius, 0}, {half, h}, {-half, h}, {-radius, 0}, {-half, -h}, {half, -h},
+  };
+  for (int i = 0; i < HEALTH_ORBIT_BUBBLE_MAX_POINTS; i++) {
+    points_out[i] = GPoint(center.x + corners[i].x, center.y + corners[i].y);
+  }
+  return HEALTH_ORBIT_BUBBLE_MAX_POINTS;
+}
+
+int16_t health_orbit_bubble_half_width(int16_t radius, int16_t dy) {
+  const int32_t ady = PBL_ABS(dy);
+  if (ady > prv_hexagon_half_height(radius)) {
+    return 0;
+  }
+  // The slanted sides close in a third of the square root of three for each row from the middle
+  return radius - prv_round_div(ady * 256, SQRT3_256);
 }
 
 GPoint health_orbit_notch_tip(GSize display, int32_t turn) {
@@ -33,7 +68,7 @@ GPoint health_orbit_notch_tip(GSize display, int32_t turn) {
 }
 
 GPoint health_orbit_bubble_center(GSize display, int16_t offset, int32_t turn) {
-  const GPoint rest = health_orbit_tab_bubble_center(display);
+  const GPoint rest = health_orbit_tab_center(display);
   return GPoint(rest.x,
                 rest.y + prv_round_div((int32_t)offset * HEALTH_TAB_ROLL, HEALTH_ORBIT_STEP));
 }
@@ -52,7 +87,7 @@ bool health_orbit_pill(GSize display, int16_t center_y, int16_t height, MenuRoun
   *pill = (MenuRoundShape){
     .box = GRect(HEALTH_WEEK_ROW_INSET, center_y - height / 2,
                  display.w - 2 * HEALTH_WEEK_ROW_INSET, height),
-    .radius = height / 2,
+    .radius = health_orbit_pill_radius(height),
   };
   return true;
 }
@@ -65,9 +100,9 @@ GPoint health_orbit_workout_button_center(GSize display, bool down) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-// Rings round the bezel
+// Tracks round the bezel
 
-//! The sides and corners of a ring, clockwise from the top middle of the display
+//! The sides and cut corners of a track, clockwise from the top middle of the display
 typedef enum RingSegment {
   RingSegmentTopRight,
   RingSegmentCornerTopRight,
@@ -81,193 +116,277 @@ typedef enum RingSegment {
   RingSegmentCount,
 } RingSegment;
 
-//! Radius of the middle of a ring's corners
-static int32_t prv_middle_radius(int16_t outer, int16_t thickness) {
-  return HEALTH_RECT_RING_CORNER - outer - thickness / 2;
+//! A track's band in eighths of a pixel from the display's edges: its outside, inside and middle
+//! along the sides, and the sums of the coordinates from the nearest corner along its cut corners
+typedef struct Band {
+  int32_t outer;
+  int32_t inner;
+  int32_t middle;
+  int32_t outer_sum;
+  int32_t inner_sum;
+  int32_t middle_sum;
+} Band;
+
+//! The sum of the coordinates, from a corner, of the cut across it of an edge \a inset8 in
+static int32_t prv_chamfer_sum(int32_t inset8) {
+  return 8 * HEALTH_RECT_TRACK_CHAMFER + prv_round_div(inset8 * SQRT2_128, 128);
 }
 
-//! Length of the middle of a corner, a quarter turn, with pi as 355 / 113
-static int32_t prv_corner_length(int16_t outer, int16_t thickness) {
-  return prv_round_div(prv_middle_radius(outer, thickness) * 355, 2 * 113);
+static Band prv_band(int16_t outer, int16_t thickness) {
+  const int32_t outer8 = 8 * outer;
+  const int32_t inner8 = 8 * (outer + thickness);
+  const int32_t outer_sum = prv_chamfer_sum(outer8);
+  const int32_t inner_sum = prv_chamfer_sum(inner8);
+  return (Band){
+    .outer = outer8,
+    .inner = inner8,
+    .middle = (outer8 + inner8) / 2,
+    .outer_sum = outer_sum,
+    .inner_sum = inner_sum,
+    .middle_sum = (outer_sum + inner_sum) / 2,
+  };
 }
 
-static int32_t prv_segment_length(GSize display, int16_t outer, int16_t thickness,
-                                  RingSegment segment) {
-  const int16_t corner = HEALTH_RECT_RING_CORNER;
+static bool prv_is_corner(RingSegment segment) {
+  return (segment % 2) == 1;
+}
+
+//! Which way the corner of \a segment's ends is from the display's middle: right and down
+static void prv_corner_side(RingSegment segment, bool *right_out, bool *bottom_out) {
+  *right_out = (segment <= RingSegmentCornerBottomRight);
+  *bottom_out = (segment >= RingSegmentCornerBottomRight && segment <= RingSegmentCornerBottomLeft);
+}
+
+//! From coordinates from a corner, in eighths of a pixel, to the display's
+static GPoint prv_from_corner(GSize display, bool right, bool bottom, GPoint local) {
+  return GPoint(right ? (8 * display.w - local.x) : local.x,
+                bottom ? (8 * display.h - local.y) : local.y);
+}
+
+//! Where the middle of \a segment starts and ends, in eighths of a pixel
+static void prv_segment_ends(GSize display, const Band *band, RingSegment segment,
+                             GPoint *start_out, GPoint *end_out) {
+  const int32_t m = band->middle;
+  const int32_t joint = band->middle_sum - m;
+  // Where the middle along the top meets the corner, and along the side
+  const GPoint top = GPoint(joint, m);
+  const GPoint side = GPoint(m, joint);
+  const GPoint mid_top = GPoint(4 * display.w, m);
   switch (segment) {
     case RingSegmentTopRight:
-      return display.w - corner - display.w / 2;
+      *start_out = mid_top;
+      *end_out = prv_from_corner(display, true, false, top);
+      return;
     case RingSegmentRight:
-    case RingSegmentLeft:
-      return display.h - 2 * corner;
+      *start_out = prv_from_corner(display, true, false, side);
+      *end_out = prv_from_corner(display, true, true, side);
+      return;
     case RingSegmentBottom:
-      return display.w - 2 * corner;
+      *start_out = prv_from_corner(display, true, true, top);
+      *end_out = prv_from_corner(display, false, true, top);
+      return;
+    case RingSegmentLeft:
+      *start_out = prv_from_corner(display, false, true, side);
+      *end_out = prv_from_corner(display, false, false, side);
+      return;
     case RingSegmentTopLeft:
-      return display.w / 2 - corner;
+      *start_out = prv_from_corner(display, false, false, top);
+      *end_out = mid_top;
+      return;
     case RingSegmentCornerTopRight:
-    case RingSegmentCornerBottomRight:
     case RingSegmentCornerBottomLeft:
+    case RingSegmentCornerBottomRight:
     case RingSegmentCornerTopLeft:
     case RingSegmentCount:
       break;
   }
-  return prv_corner_length(outer, thickness);
+  bool right;
+  bool bottom;
+  prv_corner_side(segment, &right, &bottom);
+  // Into the corner from the side the track comes from: the top and the bottom clockwise from the
+  // top right and the bottom left, the sides from the bottom right and the top left
+  const bool from_top =
+      (segment == RingSegmentCornerTopRight) || (segment == RingSegmentCornerBottomLeft);
+  *start_out = prv_from_corner(display, right, bottom, from_top ? top : side);
+  *end_out = prv_from_corner(display, right, bottom, from_top ? side : top);
+}
+
+static int32_t prv_segment_length(GSize display, const Band *band, RingSegment segment) {
+  GPoint start;
+  GPoint end;
+  prv_segment_ends(display, band, segment, &start, &end);
+  const int32_t dx = PBL_ABS(end.x - start.x);
+  const int32_t dy = PBL_ABS(end.y - start.y);
+  if (prv_is_corner(segment)) {
+    // Across at 45 degrees
+    return prv_round_div(dx * SQRT2_128, 8 * 128);
+  }
+  return prv_round_div(dx + dy, 8);
 }
 
 int32_t health_orbit_rect_ring_length(GSize display, int16_t outer, int16_t thickness) {
+  const Band band = prv_band(outer, thickness);
   int32_t length = 0;
   for (int i = 0; i < RingSegmentCount; i++) {
-    length += prv_segment_length(display, outer, thickness, i);
+    length += prv_segment_length(display, &band, i);
   }
   return length;
 }
 
-//! Center of the corner \a segment turns about
-static GPoint prv_corner_center(GSize display, RingSegment segment) {
-  const int16_t corner = HEALTH_RECT_RING_CORNER;
-  const bool right =
-      (segment == RingSegmentCornerTopRight) || (segment == RingSegmentCornerBottomRight);
-  const bool bottom =
-      (segment == RingSegmentCornerBottomRight) || (segment == RingSegmentCornerBottomLeft);
-  return GPoint(right ? display.w - corner : corner, bottom ? display.h - corner : corner);
+//! The display's point, in eighths of a pixel, \a at along \a segment, \a length long
+static GPoint prv_segment_point(GSize display, const Band *band, RingSegment segment,
+                                int32_t length, int32_t at) {
+  GPoint start;
+  GPoint end;
+  prv_segment_ends(display, band, segment, &start, &end);
+  const int32_t l = PBL_MAX(length, 1);
+  return GPoint(start.x + prv_round_div((int64_t)(end.x - start.x) * at, l),
+                start.y + prv_round_div((int64_t)(end.y - start.y) * at, l));
 }
 
-//! Angle clockwise from the top a corner starts at, the way the ring runs into it
-static int32_t prv_corner_angle(RingSegment segment) {
-  return ((segment - RingSegmentCornerTopRight) / 2) * QUARTER_TURN;
-}
-
-//! The piece of \a segment from \a a to \a b along it
-static HealthRectRingPiece prv_piece(GSize display, int16_t outer, int16_t thickness,
-                                     RingSegment segment, int32_t a, int32_t b) {
-  const int16_t corner = HEALTH_RECT_RING_CORNER;
-  const int16_t t = thickness;
+//! Across the band at \a point on \a segment's middle: to its outside and its inside
+static void prv_across(GSize display, const Band *band, RingSegment segment, GPoint point,
+                       GPoint *outer_out, GPoint *inner_out) {
+  bool right;
+  bool bottom;
+  prv_corner_side(segment, &right, &bottom);
+  if (prv_is_corner(segment)) {
+    // Along the diagonal toward the corner, as far as the cuts of the band's edges
+    const GPoint local = prv_from_corner(display, right, bottom, point);
+    const int32_t out = (band->middle_sum - band->outer_sum) / 2;
+    const int32_t in = (band->inner_sum - band->middle_sum) / 2;
+    *outer_out = prv_from_corner(display, right, bottom, GPoint(local.x - out, local.y - out));
+    *inner_out = prv_from_corner(display, right, bottom, GPoint(local.x + in, local.y + in));
+    return;
+  }
+  const int32_t half = band->middle - band->outer;
   switch (segment) {
-    case RingSegmentTopRight:
-      return (HealthRectRingPiece){.box = GRect(display.w / 2 + a, outer, b - a, t)};
     case RingSegmentRight:
-      return (HealthRectRingPiece){.box = GRect(display.w - outer - t, corner + a, t, b - a)};
+      *outer_out = GPoint(point.x + half, point.y);
+      *inner_out = GPoint(point.x - half, point.y);
+      return;
     case RingSegmentBottom:
-      return (HealthRectRingPiece){
-        .box = GRect(display.w - corner - b, display.h - outer - t, b - a, t)
-      };
+      *outer_out = GPoint(point.x, point.y + half);
+      *inner_out = GPoint(point.x, point.y - half);
+      return;
     case RingSegmentLeft:
-      return (HealthRectRingPiece){.box = GRect(outer, display.h - corner - b, t, b - a)};
-    case RingSegmentTopLeft:
-      return (HealthRectRingPiece){.box = GRect(corner + a, outer, b - a, t)};
-    case RingSegmentCornerTopRight:
-    case RingSegmentCornerBottomRight:
-    case RingSegmentCornerBottomLeft:
-    case RingSegmentCornerTopLeft:
-    case RingSegmentCount:
-      break;
+      *outer_out = GPoint(point.x - half, point.y);
+      *inner_out = GPoint(point.x + half, point.y);
+      return;
+    default:
+      *outer_out = GPoint(point.x, point.y - half);
+      *inner_out = GPoint(point.x, point.y + half);
+      return;
   }
-  const int32_t length = prv_corner_length(outer, thickness);
-  const int32_t start = prv_corner_angle(segment);
-  return (HealthRectRingPiece){
-    .corner = true,
-    .center = prv_corner_center(display, segment),
-    .inner_radius = corner - outer - t,
-    .outer_radius = corner - outer,
-    .angle_from = start + (int32_t)((int64_t)QUARTER_TURN * a / PBL_MAX(length, 1)),
-    .angle_to = start + (int32_t)((int64_t)QUARTER_TURN * b / PBL_MAX(length, 1)),
-  };
 }
 
-int health_orbit_rect_ring_pieces(GSize display, int16_t outer, int16_t thickness, int32_t from,
-                                  int32_t to, HealthRectRingPiece pieces_out[]) {
-  int count = 0;
+//! A point in eighths of a pixel in whole pixels, rounded
+static GPoint prv_pixel(GPoint point8) {
+  return GPoint(prv_round_div(point8.x, 8), prv_round_div(point8.y, 8));
+}
+
+//! Which joint between two segments the joint after \a segment is: one along the top or the bottom
+//! of the display, or one along a side, and the cut corner it is the end of
+static RingSegment prv_joint_corner(RingSegment segment, bool *across_out) {
+  // Clockwise, the joints after the top right's half, the bottom right's corner, the bottom and the
+  // top left's corner are along the top or the bottom
+  const int k = segment % 4;
+  *across_out = (k == 0) || (k == 3);
+  return prv_is_corner(segment) ? segment : (segment + 1);
+}
+
+//! Where the outsides, or the insides if \a inner, of the two segments meeting after \a segment
+//! meet, in eighths of a pixel
+static GPoint prv_joint_vertex(GSize display, const Band *band, RingSegment segment, bool inner) {
+  bool across;
+  const RingSegment corner = prv_joint_corner(segment, &across);
+  bool right;
+  bool bottom;
+  prv_corner_side(corner, &right, &bottom);
+  const int32_t edge = inner ? band->inner : band->outer;
+  const int32_t sum = inner ? band->inner_sum : band->outer_sum;
+  const GPoint local = across ? GPoint(sum - edge, edge) : GPoint(edge, sum - edge);
+  return prv_from_corner(display, right, bottom, local);
+}
+
+int health_orbit_rect_ring_band(GSize display, int16_t outer, int16_t thickness, int32_t from,
+                                int32_t to, GPoint points_out[]) {
+  if (to <= from) {
+    return 0;
+  }
+  const Band band = prv_band(outer, thickness);
+  // Along the outside from where the stretch starts to where it ends, then back along the inside
+  GPoint inside[HEALTH_RECT_RING_MAX_POINTS / 2];
+  int num_outside = 0;
+  int num_inside = 0;
   int32_t segment_start = 0;
-  for (int i = 0; i < RingSegmentCount; i++) {
-    const int32_t length = prv_segment_length(display, outer, thickness, i);
-    const int32_t a = PBL_MAX(from - segment_start, 0);
-    const int32_t b = PBL_MIN(to - segment_start, length);
-    if (b > a) {
-      pieces_out[count++] = prv_piece(display, outer, thickness, i, a, b);
+  for (int i = 0; i < RingSegmentCount && segment_start < to; i++) {
+    const int32_t length = prv_segment_length(display, &band, i);
+    const int32_t segment_end = segment_start + length;
+    if (segment_end > from) {
+      GPoint outer8;
+      GPoint inner8;
+      if (num_outside == 0) {
+        const int32_t a = PBL_MAX(from - segment_start, 0);
+        prv_across(display, &band, i, prv_segment_point(display, &band, i, length, a), &outer8,
+                   &inner8);
+        points_out[num_outside++] = prv_pixel(outer8);
+        inside[num_inside++] = prv_pixel(inner8);
+      }
+      if (to <= segment_end || i == RingSegmentCount - 1) {
+        const int32_t b = PBL_MIN(to - segment_start, length);
+        prv_across(display, &band, i, prv_segment_point(display, &band, i, length, b), &outer8,
+                   &inner8);
+        points_out[num_outside++] = prv_pixel(outer8);
+        inside[num_inside++] = prv_pixel(inner8);
+        break;
+      }
+      // On through the bend into the next segment
+      points_out[num_outside++] = prv_pixel(prv_joint_vertex(display, &band, i, false /* inner */));
+      inside[num_inside++] = prv_pixel(prv_joint_vertex(display, &band, i, true /* inner */));
     }
-    segment_start += length;
+    segment_start = segment_end;
   }
-  return count;
+  if (num_outside < 2) {
+    return 0;
+  }
+  for (int i = num_inside - 1; i >= 0; i--) {
+    points_out[num_outside++] = inside[i];
+  }
+  return num_outside;
 }
 
-GPointPrecise health_orbit_rect_ring_point(GSize display, int16_t outer, int16_t thickness,
-                                           int32_t at, int32_t *angle_out) {
-  // In eighths of a pixel, the middle of the band between its edges' pixels
-  const int32_t corner8 = 8 * HEALTH_RECT_RING_CORNER;
-  const int32_t near8 = 8 * outer + 4 * thickness;
-  const int32_t w8 = 8 * display.w;
-  const int32_t h8 = 8 * display.h;
+void health_orbit_rect_ring_across(GSize display, int16_t outer, int16_t thickness, int32_t at,
+                                   GPointPrecise *outer_out, GPointPrecise *inner_out) {
+  const Band band = prv_band(outer, thickness);
   int32_t segment_start = 0;
   int i = 0;
-  for (; i < RingSegmentCount - 1; i++) {
-    const int32_t length = prv_segment_length(display, outer, thickness, i);
-    if (at < segment_start + length) {
+  int32_t length = 0;
+  for (; i < RingSegmentCount; i++) {
+    length = prv_segment_length(display, &band, i);
+    if (at < segment_start + length || i == RingSegmentCount - 1) {
       break;
     }
     segment_start += length;
   }
-  const int32_t a8 = 8 * (at - segment_start);
-  int32_t angle = QUARTER_TURN;
-  GPointPrecise point = {};
-  switch ((RingSegment)i) {
-    case RingSegmentTopRight:
-      point = (GPointPrecise){.x.raw_value = 8 * (display.w / 2) + a8, .y.raw_value = near8};
-      break;
-    case RingSegmentRight:
-      angle = 2 * QUARTER_TURN;
-      point = (GPointPrecise){.x.raw_value = w8 - near8, .y.raw_value = corner8 + a8};
-      break;
-    case RingSegmentBottom:
-      angle = 3 * QUARTER_TURN;
-      point = (GPointPrecise){.x.raw_value = w8 - corner8 - a8, .y.raw_value = h8 - near8};
-      break;
-    case RingSegmentLeft:
-      angle = 0;
-      point = (GPointPrecise){.x.raw_value = near8, .y.raw_value = h8 - corner8 - a8};
-      break;
-    case RingSegmentTopLeft:
-      point = (GPointPrecise){.x.raw_value = corner8 + a8, .y.raw_value = near8};
-      break;
-    case RingSegmentCornerTopRight:
-    case RingSegmentCornerBottomRight:
-    case RingSegmentCornerBottomLeft:
-    case RingSegmentCornerTopLeft:
-    case RingSegmentCount: {
-      const GPoint center = prv_corner_center(display, i);
-      const int32_t length = prv_corner_length(outer, thickness);
-      const int32_t turned =
-          prv_corner_angle(i) + (int32_t)((int64_t)QUARTER_TURN * a8 / (8 * PBL_MAX(length, 1)));
-      const int32_t radius8 = 8 * HEALTH_RECT_RING_CORNER - near8;
-      angle = turned + QUARTER_TURN;
-      point = (GPointPrecise){
-        .x.raw_value = 8 * center.x + radius8 * sin_lookup(turned) / TRIG_MAX_RATIO,
-        .y.raw_value = 8 * center.y - radius8 * cos_lookup(turned) / TRIG_MAX_RATIO,
-      };
-      break;
-    }
-  }
-  if (angle_out) {
-    *angle_out = angle;
-  }
-  // From the pixels' edges to their middles, as precise points have them
-  point.x.raw_value -= 4;
-  point.y.raw_value -= 4;
-  return point;
+  GPoint outer8;
+  GPoint inner8;
+  prv_across(display, &band, i,
+             prv_segment_point(display, &band, i, length, PBL_CLAMP(at - segment_start, 0, length)),
+             &outer8, &inner8);
+  *outer_out = (GPointPrecise){.x.raw_value = outer8.x, .y.raw_value = outer8.y};
+  *inner_out = (GPointPrecise){.x.raw_value = inner8.x, .y.raw_value = inner8.y};
 }
 
 void health_orbit_ring_angles(GSize display, int16_t outer_radius, int16_t thickness,
                               int32_t *start_out, int32_t *end_out) {
-  // The middle of the band's top keeps the gap from the tab's circle, half the band out from it
-  const GPoint tab = health_orbit_tab_center(display);
-  const int32_t clear = HEALTH_TAB_RADIUS + HEALTH_RING_GAP + thickness / 2;
-  const int32_t dy = outer_radius + thickness / 2 - tab.y;
-  const int32_t dx2 = clear * clear - dy * dy;
-  int32_t dx = (dx2 > 0) ? integer_sqrt(dx2) : 0;
-  if (dx * dx < dx2) {
-    dx++;
+  // The band's square end keeps the gap from the tab across all the rows it takes
+  int16_t clear = 0;
+  for (int16_t row = outer_radius; row < outer_radius + thickness; row++) {
+    clear = PBL_MAX(clear, health_orbit_tab_half_width(display, row));
   }
-  *start_out = dx;
-  *end_out = health_orbit_rect_ring_length(display, outer_radius, thickness) - dx;
+  *start_out = clear + HEALTH_RING_GAP;
+  *end_out = health_orbit_rect_ring_length(display, outer_radius, thickness) - *start_out;
 }
 
 #endif

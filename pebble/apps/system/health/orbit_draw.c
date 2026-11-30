@@ -15,6 +15,7 @@
 #include <pbl/util/units.h>
 
 #include <applib/fonts/fonts.h>
+#include <applib/graphics/gpath.h>
 #include <applib/graphics/graphics_circle.h>
 #include <applib/graphics/text.h>
 
@@ -146,6 +147,21 @@ const char *health_orbit_short_weekday(int wday, void *i18n_owner) {
       return pbl_i18n_get("Sa", i18n_owner);
   }
   return "";
+}
+
+void health_orbit_fill_bubble(GContext *ctx, GPoint center, int16_t radius, GColor color) {
+  if (radius <= 0) {
+    return;
+  }
+  graphics_context_set_fill_color(ctx, color);
+  GPoint outline[HEALTH_ORBIT_BUBBLE_MAX_POINTS];
+  const int num_points = health_orbit_bubble_outline(center, radius, outline);
+  if (num_points == 0) {
+    graphics_fill_circle(ctx, center, radius);
+    return;
+  }
+  GPath path = {.num_points = num_points, .points = outline};
+  gpath_draw_filled(ctx, &path);
 }
 
 void health_orbit_fill_outline(GContext *ctx, GRect box, int16_t radius, int16_t width,
