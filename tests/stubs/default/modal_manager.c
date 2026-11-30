@@ -14,6 +14,10 @@ Window *PBL_WEAK modal_manager_get_top_window(void) {
   return nullptr;
 }
 
+Window *PBL_WEAK modal_manager_get_top_transition_window(void) {
+  return nullptr;
+}
+
 ClickManager *PBL_WEAK modal_manager_get_click_manager(void) {
   return nullptr;
 }

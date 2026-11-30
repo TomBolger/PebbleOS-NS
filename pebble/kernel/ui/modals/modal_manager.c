@@ -98,6 +98,11 @@ static bool prv_has_focusable_window(ModalContext *context) {
   return (window && !window->is_unfocusable);
 }
 
+// Discreet modals are the lowest, so this is the top visible window unless that is discreet
+static bool prv_has_visible_transition_window(ModalContext *context, void *unused) {
+  return (prv_has_visible_window(context, nullptr) && prv_has_transition_window(context));
+}
+
 static bool prv_has_visible_focusable_window(ModalContext *context, void *unused) {
   return (prv_has_visible_window(context, nullptr) && prv_has_focusable_window(context));
 }
@@ -288,6 +293,11 @@ void modal_manager_mark_dirty(void) {
 
 Window *modal_manager_get_top_window(void) {
   WindowStack *stack = prv_find_window_stack(prv_has_visible_window, nullptr);
+  return window_stack_get_top_window(stack);
+}
+
+Window *modal_manager_get_top_transition_window(void) {
+  WindowStack *stack = prv_find_window_stack(prv_has_visible_transition_window, nullptr);
   return window_stack_get_top_window(stack);
 }
 
