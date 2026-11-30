@@ -10,6 +10,7 @@
 
 #include <fake_settings.h>
 #include <pbl_test.h>
+#include <pebble/services/activity/activity_private.h>
 #include <pebble/services/blob_db/health_db.h>
 
 // Stubs
@@ -58,6 +59,27 @@ void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday day
   s_metric_updated_value = value;
 }
 
+void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+                                            ActivityMetricSetMode mode) {
+  if (mode == ActivityMetricSetRaise && days_ago > 0 && s_watch_history_value >= value) {
+    return;
+  }
+  activity_metrics_prv_set_metric(metric, 0, value);
+}
+
+//! Days ago whose night (bit 0) or movement (bit 1) was entered on the phone
+static uint32_t s_manual_days[2];
+bool activity_phone_day_is_manual(int days_ago, bool sleep) {
+  return s_manual_days[sleep ? 0 : 1] & (1u << days_ago);
+}
+
+static int s_phone_days_count;
+static ActivityPhoneDay s_phone_day;
+void activity_set_phone_day(const ActivityPhoneDay *day) {
+  s_phone_days_count++;
+  s_phone_day = *day;
+}
+
 // Setup
 ////////////////////////////////////////////////////////////////
 
@@ -66,6 +88,9 @@ PBL_TEST_SETUP(health_db) {
   health_db_init();
   s_metric_updated_count = 0;
   s_watch_history_value = 0;
+  s_manual_days[0] = s_manual_days[1] = 0;
+  s_phone_days_count = 0;
+  s_phone_day = (ActivityPhoneDay){};
 }
 
 PBL_TEST_TEARDOWN(health_db) {
@@ -493,4 +518,117 @@ PBL_TEST(health_db, notify_listeners) {
                                       (uint8_t *)s_future_movement_data, sizeof(s_movement_data)),
                      0);
   pbl_test_assert_eq(s_metric_updated_count, 0);
+}
+
+// Days of the phone's history
+////////////////////////////////////////////////////////////////
+
+//! A day of the phone's history: its fields as the phone sends them
+typedef struct {
+  uint32_t version;
+  uint32_t day_start_utc;
+  uint32_t flags;
+  uint32_t steps;
+  uint32_t active_kcalories;
+  uint32_t resting_kcalories;
+  uint32_t distance_meters;
+  uint32_t active_seconds;
+  uint32_t sleep_duration;
+  uint32_t deep_sleep_duration;
+  uint32_t sleep_start_utc;
+  uint32_t sleep_end_utc;
+  uint16_t deep_spans[6][2];
+} DayHistory;
+_Static_assert(sizeof(DayHistory) == 72, "the phone sends 72 bytes");
+
+static DayHistory prv_day_history(int days_ago) {
+  const time_t midnight = NOW - NOW % PBL_SEC_PER_DAY - days_ago * PBL_SEC_PER_DAY;
+  return (DayHistory){
+    .version = 1,
+    .day_start_utc = midnight,
+    .flags =
+        ACTIVITY_PHONE_DAY_MOVEMENT | ACTIVITY_PHONE_DAY_SLEEP | ACTIVITY_PHONE_DAY_MANUAL_SLEEP,
+    .steps = 4321,
+    .active_kcalories = 210,
+    .resting_kcalories = 1500,
+    .distance_meters = 3900,
+    .active_seconds = 2400,
+    .sleep_duration = 5 * PBL_SEC_PER_HOUR,
+    .deep_sleep_duration = PBL_SEC_PER_HOUR,
+    .sleep_start_utc = midnight - PBL_SEC_PER_HOUR,
+    .sleep_end_utc = midnight + 4 * PBL_SEC_PER_HOUR,
+    .deep_spans = {{60, 30}, {200, 30}},
+  };
+}
+
+static int prv_insert_day(const char *key, const void *val, int val_len) {
+  return health_db_insert((const uint8_t *)key, strlen(key), val, val_len);
+}
+
+PBL_TEST(health_db, day_history) {
+  // A day before today goes to the activity service with all it has
+  const DayHistory day = prv_day_history(2);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_07", &day, sizeof(day)), 0);
+  pbl_test_assert_eq(s_phone_days_count, 1);
+  pbl_test_assert_eq(s_phone_day.days_ago, 2);
+  pbl_test_assert_eq(s_phone_day.flags, day.flags);
+  pbl_test_assert_eq(s_phone_day.steps, 4321);
+  pbl_test_assert_eq(s_phone_day.active_kcalories, 210);
+  pbl_test_assert_eq(s_phone_day.resting_kcalories, 1500);
+  pbl_test_assert_eq(s_phone_day.distance_meters, 3900);
+  pbl_test_assert_eq(s_phone_day.active_seconds, 2400);
+  pbl_test_assert_eq(s_phone_day.sleep_seconds, 5 * PBL_SEC_PER_HOUR);
+  pbl_test_assert_eq(s_phone_day.deep_sleep_seconds, PBL_SEC_PER_HOUR);
+  pbl_test_assert_eq(s_phone_day.sleep_start_utc, day.sleep_start_utc);
+  pbl_test_assert_eq(s_phone_day.sleep_end_utc, day.sleep_end_utc);
+  pbl_test_assert_eq(s_phone_day.deep_spans.spans[0].start_min, 60);
+  pbl_test_assert_eq(s_phone_day.deep_spans.spans[0].length_min, 30);
+  pbl_test_assert_eq(s_phone_day.deep_spans.spans[1].start_min, 200);
+  pbl_test_assert_eq(s_phone_day.deep_spans.spans[1].length_min, 30);
+  pbl_test_assert_eq(s_phone_day.deep_spans.spans[2].length_min, 0);
+  // Kept by the activity service, not in the health database
+  pbl_test_assert_eq(s_metric_updated_count, 0);
+  pbl_test_assert_eq(health_db_get_len((const uint8_t *)"dayHistory_07", 13), 0);
+
+  // Today's, and the oldest day the watch keeps
+  DayHistory other = prv_day_history(0);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_08", &other, sizeof(other)), 0);
+  pbl_test_assert_eq(s_phone_day.days_ago, 0);
+  other = prv_day_history(ACTIVITY_HISTORY_DAYS - 1);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_09", &other, sizeof(other)), 0);
+  pbl_test_assert_eq(s_phone_day.days_ago, ACTIVITY_HISTORY_DAYS - 1);
+  pbl_test_assert_eq(s_phone_days_count, 3);
+
+  // A newer version's longer record is read as far as it is known
+  uint8_t longer[sizeof(DayHistory) + 8] = {};
+  memcpy(longer, &day, sizeof(day));
+  pbl_test_assert_eq(prv_insert_day("dayHistory_07", longer, sizeof(longer)), 0);
+  pbl_test_assert_eq(s_phone_days_count, 4);
+  pbl_test_assert_eq(s_phone_day.days_ago, 2);
+}
+
+PBL_TEST(health_db, day_history_ignored) {
+  // Days the watch does not keep, and records it cannot read, are taken and dropped
+  DayHistory day = prv_day_history(ACTIVITY_HISTORY_DAYS);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_00", &day, sizeof(day)), 0);
+  day = prv_day_history(-1);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_01", &day, sizeof(day)), 0);
+  day = prv_day_history(1);
+  pbl_test_assert_eq(prv_insert_day("dayHistory_02", &day, sizeof(day) - 4), 0);
+  day.version = 2;
+  pbl_test_assert_eq(prv_insert_day("dayHistory_02", &day, sizeof(day)), 0);
+  pbl_test_assert_eq(s_phone_days_count, 0);
+}
+
+PBL_TEST(health_db, day_history_entered_kept) {
+  // Yesterday's night and movement were entered on the phone: the weekday syncs leave them
+  s_manual_days[0] = s_manual_days[1] = 1u << 1;
+  pbl_test_assert_eq(prv_insert_day("sunday_sleepData", s_sleep_data, sizeof(s_sleep_data)), 0);
+  pbl_test_assert_eq(
+      prv_insert_day("sunday_movementData", s_movement_data, sizeof(s_movement_data)), 0);
+  pbl_test_assert_eq(s_metric_updated_count, 0);
+
+  // Other days' still come through
+  pbl_test_assert_eq(prv_insert_day("saturday_sleepData", s_sleep_data, sizeof(s_sleep_data)), 0);
+  pbl_test_assert_eq(s_metric_updated_count, NUM_CURRENT_SLEEP_METRICS);
 }
