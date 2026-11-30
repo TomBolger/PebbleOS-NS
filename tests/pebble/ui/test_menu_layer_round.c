@@ -3,6 +3,7 @@
 
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
+#include <pbl/util/trig.h>
 
 #include <applib/ui/menu_layer_round.h>
 #include <clar.h>
@@ -569,5 +570,77 @@ void test_menu_layer_round__banner_moves_smoothly(void) {
     cl_assert(PBL_ABS(banner.content.origin.x - last.content.origin.x) <= 3);
     cl_assert(PBL_ABS(banner.content.origin.y - last.content.origin.y) <= 3);
     last = banner;
+  }
+}
+
+#define ARC_RADIUS 120
+#define ARC_REACH  (TRIG_MAX_ANGLE / 8)
+//! atan2_lookup() is good to about a fifth of a degree
+#define ARC_SLACK (TRIG_MAX_ANGLE / 720)
+
+void test_menu_layer_round__side_arc_beside_the_middle(void) {
+  int32_t start, end;
+  // Rows across the middle: the arc on the left side runs up from below the middle to above it
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, false, ARC_REACH, &start, &end));
+  cl_assert(start < (TRIG_MAX_ANGLE * 3) / 4);
+  cl_assert(end > (TRIG_MAX_ANGLE * 3) / 4);
+  // Symmetric about the middle, give or take the lookup's precision
+  cl_assert(PBL_ABS((start + end) - (TRIG_MAX_ANGLE * 3) / 2) <= 2 * ARC_SLACK);
+  // The right side is the mirror
+  int32_t right_start, right_end;
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, true, ARC_REACH, &right_start,
+                                &right_end));
+  cl_assert(PBL_ABS(right_start - (TRIG_MAX_ANGLE - end)) <= 2 * ARC_SLACK);
+  cl_assert(PBL_ABS(right_end - (TRIG_MAX_ANGLE - start)) <= 2 * ARC_SLACK);
+}
+
+void test_menu_layer_round__side_arc_meets_the_rows(void) {
+  // The ends of the arc are on the rows' top and bottom: the points at those angles are there
+  int32_t start, end;
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 100, 150, false, ARC_REACH, &start, &end));
+  const int32_t bottom_y = 130 - (ARC_RADIUS * cos_lookup(start)) / TRIG_MAX_RATIO;
+  const int32_t top_y = 130 - (ARC_RADIUS * cos_lookup(end)) / TRIG_MAX_RATIO;
+  cl_assert(PBL_ABS(bottom_y - 150) <= 1);
+  cl_assert(PBL_ABS(top_y - 100) <= 1);
+  // On the left of the middle
+  cl_assert(sin_lookup(start) < 0);
+  cl_assert(sin_lookup(end) < 0);
+}
+
+void test_menu_layer_round__side_arc_is_cut_to_its_reach(void) {
+  int32_t start, end;
+  // Rows over the whole display: the arc ends the reach either side of the middle of the side,
+  // short of the top and bottom
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, -50, 310, false, ARC_REACH, &start, &end));
+  cl_assert_equal_i(start, (TRIG_MAX_ANGLE * 3) / 4 - ARC_REACH);
+  cl_assert_equal_i(end, (TRIG_MAX_ANGLE * 3) / 4 + ARC_REACH);
+  // Rows running past the cut keep the part within it
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 0, 130, false, ARC_REACH, &start, &end));
+  cl_assert_equal_i(end, (TRIG_MAX_ANGLE * 3) / 4 + ARC_REACH);
+  cl_assert(PBL_ABS(start - (TRIG_MAX_ANGLE * 3) / 4) <= ARC_SLACK);
+  // Rows wholly beyond it have none, at the top as at the bottom
+  const int16_t cut_dy = (int16_t)((ARC_RADIUS * sin_lookup(ARC_REACH)) / TRIG_MAX_RATIO);
+  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, 0, 130 - cut_dy - 2, false, ARC_REACH, &start,
+                                 &end));
+  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, 130 + cut_dy + 2, 260, false, ARC_REACH,
+                                 &start, &end));
+  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, -100, -10, true, ARC_REACH, &start, &end));
+}
+
+void test_menu_layer_round__side_arc_moves_with_the_rows(void) {
+  // Rows moving down move both ends of the arc down the left side, up the angles, steadily
+  int32_t prev_start = 0;
+  int32_t prev_end = 0;
+  for (int16_t top = 80; top <= 160; top++) {
+    int32_t start, end;
+    cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, top, top + 20, false, TRIG_MAX_ANGLE / 4,
+                                  &start, &end));
+    if (top > 80) {
+      cl_assert(start < prev_start);
+      cl_assert(end < prev_end);
+      cl_assert(prev_start - start < TRIG_MAX_ANGLE / 90);
+    }
+    prev_start = start;
+    prev_end = end;
   }
 }
