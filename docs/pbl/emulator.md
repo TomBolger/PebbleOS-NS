@@ -80,6 +80,9 @@ pbl emulator feed notifications --sender Anna --body "Lunch?" --app WhatsApp
 pbl emulator feed notifications --sender Anna --body "Look" --image   # with a picture; keeps serving it
 pbl emulator feed notifications --stock           # as the stock Core app sends them
 pbl emulator feed notifications --clear           # remove every notification
+pbl emulator feed health                          # last night, 23:00 to 04:00, entered on the phone
+pbl emulator feed health --days-ago 3 --sleep 22:30-06:45 --deep 90+40 --steps 8000
+pbl emulator feed health --sleep none             # last night removed on the phone
 ```
 
 `pbl emulator feed <feed> --help` lists a feed's own options. A feed that
