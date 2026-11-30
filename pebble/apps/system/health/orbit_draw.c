@@ -3,6 +3,8 @@
 
 #include "orbit_draw.h"
 
+#include "orbit_layout.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -16,7 +18,7 @@
 #include <applib/graphics/graphics_circle.h>
 #include <applib/graphics/text.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 const HealthOrbitFont health_orbit_font_gothic_14 = {FONT_KEY_GOTHIC_14, 5, 14};
 const HealthOrbitFont health_orbit_font_gothic_14_bold = {FONT_KEY_GOTHIC_14_BOLD, 5, 14};

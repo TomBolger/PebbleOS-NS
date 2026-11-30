@@ -3,6 +3,7 @@
 
 #include "orbit_view.h"
 
+#include "hr_detail_card.h"
 #include "orbit_card.h"
 #include "orbit_draw.h"
 #include "orbit_layout.h"
@@ -12,6 +13,7 @@
 #include <string.h>
 
 #include <pbl/i18n/i18n.h>
+#include <pbl/services/activity/activity_private.h>
 #include <pbl/services/activity/workout_service.h>
 #include <pbl/services/timeline/health_layout.h>
 #include <pbl/util/math.h>
@@ -36,12 +38,12 @@
 #include <apps/system/workout/utils.h>
 #include <resource/resource_ids.auto.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 //! The section bubbles: the selected one at the notch, HEALTH_ORBIT_SELECTED_RADIUS big and white
 //! with the section's icon in its color, the others black with their icon in their color
 #define NEIGHBOUR_BUBBLE_RADIUS 12
-#define SELECTED_ICON_SIZE      21
+#define SELECTED_ICON_SIZE      PBL_IF_ROUND_ELSE(21, 15)
 
 //! The kinds of workout's icons, on the rows to start one
 #define KIND_ICON_SIZE 28
@@ -66,15 +68,46 @@ typedef enum HealthOrbitLaunch {
   HealthOrbitLaunchCount,
 } HealthOrbitLaunch;
 
-//! The sections round the orbit from the top, each way the app is opened
-static const HealthOrbitSection s_orbit_order[HealthOrbitLaunchCount][HealthOrbitSectionCount] = {
-  [HealthOrbitLaunchLauncher] = {HealthOrbitSectionWorkout, HealthOrbitSectionToday,
-                                 HealthOrbitSectionSteps, HealthOrbitSectionSleep},
-  [HealthOrbitLaunchQuickUp] = {HealthOrbitSectionWorkout, HealthOrbitSectionSleep,
-                                HealthOrbitSectionSteps, HealthOrbitSectionToday},
-  [HealthOrbitLaunchQuickDown] = {HealthOrbitSectionToday, HealthOrbitSectionSteps,
-                                  HealthOrbitSectionSleep, HealthOrbitSectionWorkout},
+//! The sections round the orbit from the top, each way the app is opened. On rect the Workout app
+//! keeps the workouts, and Heart is where Workout is on round, past Sleep, wherever there is a
+//! heart rate monitor.
+static const HealthOrbitSection s_orbit_order[HealthOrbitLaunchCount][HEALTH_ORBIT_NUM_SECTIONS] = {
+#if PBL_ROUND
+  [HealthOrbitLaunchLauncher] =
+      {HealthOrbitSectionWorkout, HealthOrbitSectionToday, HealthOrbitSectionSteps,
+       HealthOrbitSectionSleep},
+  [HealthOrbitLaunchQuickUp] =
+      {HealthOrbitSectionWorkout, HealthOrbitSectionSleep, HealthOrbitSectionSteps,
+       HealthOrbitSectionToday},
+  [HealthOrbitLaunchQuickDown] = {
+    HealthOrbitSectionToday, HealthOrbitSectionSteps, HealthOrbitSectionSleep,
+    HealthOrbitSectionWorkout
+  },
+#else
+  [HealthOrbitLaunchLauncher] =
+      {HealthOrbitSectionToday, HealthOrbitSectionSteps, HealthOrbitSectionSleep,
+       HealthOrbitSectionHeart},
+  [HealthOrbitLaunchQuickUp] =
+      {HealthOrbitSectionHeart, HealthOrbitSectionSleep, HealthOrbitSectionSteps,
+       HealthOrbitSectionToday},
+  [HealthOrbitLaunchQuickDown] = {
+    HealthOrbitSectionToday, HealthOrbitSectionSteps, HealthOrbitSectionSleep,
+    HealthOrbitSectionHeart
+  },
+#endif
 };
+
+//! Whether the watch has \a section to show
+static bool prv_has_section(HealthOrbitSection section) {
+  if (section == HealthOrbitSectionHeart) {
+#ifdef CONFIG_HRM
+    return activity_is_hrm_present();
+#else
+    return false;
+#endif
+  }
+  return true;
+}
 
 struct HealthOrbitView {
   Window window;
@@ -101,6 +134,9 @@ struct HealthOrbitView {
   Animation *animation;
   //! How the app was opened: the sections' order, and what Up and Down do past its ends
   HealthOrbitLaunch launch;
+  //! The sections round the orbit from the top, as the app was opened, those the watch has
+  HealthOrbitSection order[HEALTH_ORBIT_NUM_SECTIONS];
+  int num_sections;
 
   //! How far along the orbit the sections have turned, HEALTH_ORBIT_STEP per section from the
   //! top one, which is past a full turn when it goes on round to wrap
@@ -161,27 +197,43 @@ struct HealthOrbitView {
   GPoint row_start[HEALTH_ORBIT_LIST_MAX_ROWS];
   //! How far the line above the rows is below where it rests
   int16_t week_header_offset_y;
+#if !PBL_ROUND
+  //! How far the up and down arrows are out of their slots, to HEALTH_ARROW_HEIGHT
+  int16_t arrow_up;
+  int16_t arrow_down;
+#endif
 };
 
 //! A week row where it rests
 #define ROW_AT_REST INT16_MAX
 
-_Static_assert(HealthOrbitSectionCount == HEALTH_ORBIT_NUM_SECTIONS, "orbit sections");
+_Static_assert(HealthOrbitSectionCount <= HEALTH_ORBIT_NUM_SECTIONS + 1, "orbit sections");
 _Static_assert(HEALTH_ORBIT_WEEK_NUM_ROWS <= HEALTH_ORBIT_LIST_MAX_ROWS, "week rows");
 
 //! Place of \a section round the orbit from the top, as the app was opened
 static int prv_position(const HealthOrbitView *view, HealthOrbitSection section) {
-  for (int i = 0; i < HealthOrbitSectionCount; i++) {
-    if (s_orbit_order[view->launch][i] == section) {
+  for (int i = 0; i < view->num_sections; i++) {
+    if (view->order[i] == section) {
       return i;
     }
   }
   return 0;
 }
 
+//! Length of the orbit, all the way round: on round round the sidebar, on rect a step a section, so
+//! the tab rolls a step to wrap round
+static int16_t prv_orbit_length(const HealthOrbitView *view) {
+  return PBL_IF_ROUND_ELSE(HEALTH_ORBIT_LENGTH, view->num_sections * HEALTH_ORBIT_STEP);
+}
+
 //! How far the orbit turns to swap the sections for the days opened from the section on it
 static int16_t prv_swap(const HealthOrbitView *view) {
-  return health_orbit_swap(HealthOrbitSectionCount - 1 - prv_position(view, view->section));
+#if PBL_ROUND
+  return health_orbit_swap(view->num_sections - 1 - prv_position(view, view->section));
+#else
+  // The tab shows the bubble on the notch alone, so the day's comes right after the section's
+  return HEALTH_ORBIT_STEP;
+#endif
 }
 
 //! A section's card at rest
@@ -214,6 +266,7 @@ static uint32_t prv_icon_resource(HealthOrbitSection section) {
       return RESOURCE_ID_MOON_TINY;
     case HealthOrbitSectionWorkout:
     case HealthOrbitSectionToday:
+    case HealthOrbitSectionHeart:
     case HealthOrbitSectionCount:
       break;
   }
@@ -277,6 +330,7 @@ static GDrawCommandImage *prv_create_kind_icon(ActivitySessionType type, int16_t
   return icon;
 }
 
+#if PBL_ROUND
 //! Fills from \a start to \a end, in eighths of a pixel, along row \a at, or column \a at if
 //! \a columns, in \a color, the pixels at the ends blended with what is there as far as the span
 //! covers them
@@ -579,6 +633,8 @@ static void prv_fill_sidebar(GContext *ctx, GSize display, int32_t turn,
   }
 }
 
+#endif
+
 //! The Today icon: its two rings, small
 static void prv_draw_today_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
   graphics_context_set_fill_color(ctx, color);
@@ -593,6 +649,7 @@ static void prv_draw_today_icon(GContext *ctx, GPoint center, int16_t radius, GC
   }
 }
 
+#if PBL_ROUND
 //! The Today icon on a neighbour's bubble \a radius big: two open rings on the bubble's center,
 //! as far apart as they are thick, open alike
 static void prv_draw_small_today_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
@@ -715,6 +772,8 @@ static void prv_draw_small_shoe_icon(GContext *ctx, GPoint center, int16_t radiu
   }
 }
 
+#endif
+
 //! The Workout icon on a bubble \a radius big: a stopwatch, a ring with its button on top and its
 //! hand. The Workout app's own icon is the Steps shoe, and its run shoe is a blur this small.
 static void prv_draw_stopwatch_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
@@ -737,6 +796,24 @@ static void prv_draw_stopwatch_icon(GContext *ctx, GPoint center, int16_t radius
   graphics_context_set_stroke_width(ctx, 1);
 }
 
+#ifdef CONFIG_HRM
+//! The Heart icon on a bubble \a radius big: a heart, two discs over a point
+static void prv_draw_heart_icon(GContext *ctx, GPoint center, int16_t radius, GColor color) {
+  const int16_t lobe = (radius * 3) / 10;
+  const int16_t top = center.y - lobe / 2;
+  graphics_context_set_fill_color(ctx, color);
+  graphics_fill_circle(ctx, GPoint(center.x - lobe, top), lobe);
+  graphics_fill_circle(ctx, GPoint(center.x + lobe, top), lobe);
+  GPoint points[] = {
+    GPoint(center.x - 2 * lobe, top + 1),
+    GPoint(center.x + 2 * lobe, top + 1),
+    GPoint(center.x, top + 2 * lobe + lobe / 2 + 1),
+  };
+  GPath heart = {.num_points = PBL_ARRAY_SIZE(points), .points = points};
+  gpath_draw_filled(ctx, &heart);
+}
+#endif
+
 static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSection section,
                             GPoint center, int16_t radius, bool selected) {
   if (radius <= 0) {
@@ -746,13 +823,16 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
   graphics_fill_circle(ctx, center, radius);
   const GColor color = health_orbit_section_color(section);
   if (section == HealthOrbitSectionToday) {
-    if (selected) {
-      prv_draw_today_icon(ctx, center, radius * 2 - radius / 10, color);
-    } else {
+#if PBL_ROUND
+    if (!selected) {
       prv_draw_small_today_icon(ctx, center, radius, color);
+      return;
     }
+#endif
+    prv_draw_today_icon(ctx, center, radius * 2 - radius / 10, color);
     return;
   }
+#if PBL_ROUND
   if (section == HealthOrbitSectionSteps && !selected) {
     prv_draw_small_shoe_icon(ctx, center, radius, color);
     return;
@@ -761,6 +841,13 @@ static void prv_draw_bubble(GContext *ctx, HealthOrbitView *view, HealthOrbitSec
     prv_draw_small_moon_icon(ctx, center, radius, color);
     return;
   }
+#endif
+#ifdef CONFIG_HRM
+  if (section == HealthOrbitSectionHeart) {
+    prv_draw_heart_icon(ctx, center, radius, color);
+    return;
+  }
+#endif
   if (section == HealthOrbitSectionWorkout) {
     prv_draw_stopwatch_icon(ctx, center, radius, color);
     return;
@@ -793,10 +880,12 @@ static void prv_draw_day_bubble(GContext *ctx, HealthOrbitView *view, int day, G
   // A shrinking bubble shrinks its letters' view with it
   const GDrawState state =
       health_orbit_clip(ctx, GRect(center.x - radius, center.y - radius, 2 * radius, 2 * radius));
-  health_orbit_draw_text(
-      ctx, health_orbit_short_weekday(local_tm.tm_wday, view),
-      selected ? &health_orbit_font_gothic_18_bold : &health_orbit_font_gothic_14_bold, color,
-      center.x, center.y);
+  // The rect's bubble is smaller, its letters with it
+  const HealthOrbitFont *selected_font =
+      PBL_IF_ROUND_ELSE(&health_orbit_font_gothic_18_bold, &health_orbit_font_gothic_14_bold);
+  health_orbit_draw_text(ctx, health_orbit_short_weekday(local_tm.tm_wday, view),
+                         selected ? selected_font : &health_orbit_font_gothic_14_bold, color,
+                         center.x, center.y);
   graphics_context_set_drawing_state(ctx, state);
 }
 
@@ -806,6 +895,7 @@ static int16_t prv_closeness(int16_t offset) {
   return PBL_MAX(HEALTH_ORBIT_STEP - PBL_ABS(offset), 0);
 }
 
+#if PBL_ROUND
 //! Radius of a bubble as close to the notch as \a closeness, from \a neighbour_radius to the
 //! selected one's
 static int16_t prv_bubble_radius(int16_t closeness, int16_t neighbour_radius) {
@@ -819,12 +909,12 @@ static int16_t prv_bubble_radius(int16_t closeness, int16_t neighbour_radius) {
 static void prv_draw_orbit(GContext *ctx, HealthOrbitView *view, GSize display) {
   graphics_context_set_antialiased(ctx, true);
   const int16_t swap = prv_swap(view);
-  for (int i = 0; view->swap < swap && i < HealthOrbitSectionCount; i++) {
+  for (int i = 0; view->swap < swap && i < view->num_sections; i++) {
     const int16_t offset = health_orbit_wrap_offset(i * HEALTH_ORBIT_STEP - view->orbit_offset);
     const int16_t closeness = prv_closeness(offset);
     const GPoint center = health_orbit_bubble_center(
         display, health_orbit_wrap_offset(offset - view->swap), view->turn);
-    prv_draw_bubble(ctx, view, s_orbit_order[view->launch][i], center,
+    prv_draw_bubble(ctx, view, view->order[i], center,
                     prv_bubble_radius(closeness, view->neighbour_radius),
                     2 * closeness > HEALTH_ORBIT_STEP);
   }
@@ -842,6 +932,8 @@ static void prv_draw_orbit(GContext *ctx, HealthOrbitView *view, GSize display) 
   }
   graphics_context_set_antialiased(ctx, false);
 }
+
+#endif
 
 //! Distance between the rows of the list shown, as the selection moves between them
 static int16_t prv_list_pitch(HealthOrbitView *view) {
@@ -932,17 +1024,22 @@ static void prv_draw_cards(GContext *ctx, HealthOrbitView *view) {
   health_orbit_card_draw_rings(ctx, &view->card, view->health_data, !leaving_tracks);
 }
 
-//! The sidebar's colors as the orbit turns: the section's sweeping in from the side its bubble
-//! comes in from as the orbit turns, all of it by the time the bubble is at the notch
-static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) {
+//! How far the orbit has turned on its way, from none to ANIMATION_NORMALIZED_MAX all the way
+static int32_t prv_orbit_progress(HealthOrbitView *view) {
   const int32_t travel = PBL_ABS(view->orbit_target - view->orbit_from);
   const int32_t at = *view->orbit_motion;
   const int32_t remaining =
       view->orbit_down ? (view->orbit_target - at) : (at - view->orbit_target);
-  const int32_t progress = (travel > 0)
-                               ? PBL_CLAMP((travel - remaining) * ANIMATION_NORMALIZED_MAX / travel,
-                                           0, ANIMATION_NORMALIZED_MAX)
-                               : ANIMATION_NORMALIZED_MAX;
+  return (travel > 0) ? PBL_CLAMP((travel - remaining) * ANIMATION_NORMALIZED_MAX / travel, 0,
+                                  ANIMATION_NORMALIZED_MAX)
+                      : ANIMATION_NORMALIZED_MAX;
+}
+
+#if PBL_ROUND
+//! The sidebar's colors as the orbit turns: the section's sweeping in from the side its bubble
+//! comes in from as the orbit turns, all of it by the time the bubble is at the notch
+static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) {
+  const int32_t progress = prv_orbit_progress(view);
   // Once it has swept all of the sidebar, the sidebar is in the section's color
   const GColor to = health_orbit_section_color(view->section);
   if (progress == ANIMATION_NORMALIZED_MAX) {
@@ -958,6 +1055,103 @@ static SidebarSweep prv_get_sidebar_sweep(HealthOrbitView *view, GSize display) 
     .from_above = !view->orbit_down,
   };
 }
+#else
+//! The row the section's color has swept the tab to as the orbit turns, from the side its bubble
+//! comes in from, all of it by the time the bubble is in place; and which side of it is the new
+//! color's, below for Down
+static int16_t prv_tab_sweep_row(HealthOrbitView *view, bool *new_below_out) {
+  const int32_t progress = prv_orbit_progress(view);
+  const int16_t swept = (HEALTH_TAB_DEPTH * progress) / ANIMATION_NORMALIZED_MAX;
+  *new_below_out = view->orbit_down;
+  return view->orbit_down ? (HEALTH_TAB_DEPTH - swept) : swept;
+}
+
+//! Color of the tab on \a row, as its sweep has it
+static GColor prv_tab_color(HealthOrbitView *view, int16_t row) {
+  bool new_below;
+  const int16_t line = prv_tab_sweep_row(view, &new_below);
+  return ((row >= line) == new_below) ? health_orbit_section_color(view->section)
+                                      : health_orbit_section_color(view->sidebar_from);
+}
+
+//! The tab: the round banner in small, in the section's color sweeping in over the last's from the
+//! side its bubble comes in from, the bubbles rolling through it as the orbit turns, as through a
+//! window: shown down to the bubble's bottom at rest, where the tab is still wider than a bubble
+static void prv_draw_tab(GContext *ctx, HealthOrbitView *view, GSize display) {
+  graphics_context_set_antialiased(ctx, true);
+  const GPoint center = health_orbit_tab_center(display);
+  bool new_below;
+  const int16_t line = prv_tab_sweep_row(view, &new_below);
+  const GColor color = health_orbit_section_color(view->section);
+  const GColor from = health_orbit_section_color(view->sidebar_from);
+  const GRect above = GRect(0, 0, display.w, line);
+  const GRect below = GRect(0, line, display.w, HEALTH_TAB_DEPTH + 1 - line);
+  for (int half = 0; half < 2; half++) {
+    const GRect part = half ? below : above;
+    if (part.size.h <= 0) {
+      continue;
+    }
+    const GDrawState state = health_orbit_clip(ctx, part);
+    graphics_context_set_fill_color(ctx, (half == new_below) ? color : from);
+    graphics_fill_circle(ctx, center, HEALTH_TAB_RADIUS);
+    graphics_context_set_drawing_state(ctx, state);
+  }
+
+  // The bubbles show in the tab, the string of the sections' and the days' as on round, of each
+  // only those the orbit is between, the rest being out of the tab's sight
+  const GDrawState state =
+      health_orbit_clip(ctx, GRect(0, 0, display.w, HEALTH_TAB_DEPTH - HEALTH_ORBIT_NOTCH_GAP + 1));
+  const int16_t length = prv_orbit_length(view);
+  const int16_t swap = prv_swap(view);
+  for (int i = 0; view->swap < swap && i < view->num_sections; i++) {
+    const int16_t offset =
+        health_orbit_wrap_offset_in(i * HEALTH_ORBIT_STEP - view->orbit_offset, length);
+    if (prv_closeness(offset) > 0) {
+      prv_draw_bubble(ctx, view, view->order[i],
+                      health_orbit_bubble_center(display, offset - view->swap, 0),
+                      HEALTH_ORBIT_SELECTED_RADIUS, true /* selected */);
+    }
+  }
+  for (int day = 0; view->swap > 0 && day < HEALTH_DATA_NUM_DAYS; day++) {
+    const int16_t offset = day * HEALTH_ORBIT_STEP - view->day_offset;
+    if (prv_closeness(offset) > 0) {
+      prv_draw_day_bubble(ctx, view, day,
+                          health_orbit_bubble_center(display, offset + swap - view->swap, 0),
+                          HEALTH_ORBIT_SELECTED_RADIUS, true /* selected */);
+    }
+  }
+  graphics_context_set_drawing_state(ctx, state);
+  graphics_context_set_antialiased(ctx, false);
+}
+
+//! Draws the up arrow in the tab, or the down one above the rings at the bottom, as far out of its
+//! slot as \a shown, the stock cards' arrows
+static void prv_draw_arrow(GContext *ctx, HealthOrbitView *view, GSize display, bool down,
+                           int16_t shown) {
+  if (shown <= 0) {
+    return;
+  }
+  const int16_t height = HEALTH_ARROW_HEIGHT;
+  const int16_t slot_y = down ? (display.h - HEALTH_ARROW_BOTTOM - height) : HEALTH_TAB_ARROW_TOP;
+  // It slides out of its slot toward its edge
+  const int16_t y = slot_y + (down ? (height - shown) : (shown - height));
+  const GColor bg = down ? health_orbit_section_bg_color(view->color_section)
+                         : prv_tab_color(view, slot_y + height / 2);
+  // The stock arrow's shape, over what is behind it, as the cards slide past
+  const int16_t left = display.w / 2 - height;
+  GPoint points[] = {
+    GPoint(left, down ? y : (y + height - 1)),
+    GPoint(left + height, down ? (y + height - 1) : y),
+    GPoint(left + 2 * height - 1, down ? y : (y + height - 1)),
+  };
+  GPath arrow = {.num_points = PBL_ARRAY_SIZE(points), .points = points};
+  const GDrawState state = health_orbit_clip(ctx, GRect(0, slot_y, display.w, height));
+  graphics_context_set_antialiased(ctx, false);
+  graphics_context_set_fill_color(ctx, gcolor_legible_over(bg));
+  gpath_draw_filled(ctx, &arrow);
+  graphics_context_set_drawing_state(ctx, state);
+}
+#endif
 
 //! The selection's pill: round its row as it comes and goes with it, and moving between the rows
 //! as the list's selection moves
@@ -1018,9 +1212,15 @@ static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
         break;
     }
   }
+#if PBL_ROUND
   const SidebarSweep sweep = prv_get_sidebar_sweep(view, display);
   prv_fill_sidebar(ctx, display, view->turn, &sweep);
   prv_draw_orbit(ctx, view, display);
+#else
+  prv_draw_tab(ctx, view, display);
+  prv_draw_arrow(ctx, view, display, false /* down */, view->arrow_up);
+  prv_draw_arrow(ctx, view, display, true /* down */, view->arrow_down);
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1035,8 +1235,12 @@ static void prv_layer_update_proc(Layer *layer, GContext *ctx) {
 //! The background's color changes as the slide bounces back, as the rect cards do
 #define COLOR_SWAP_MS (SLIDE_MS - interpolate_moook_out_duration())
 
+//! On rect the tab does not turn as the round sidebar does to the top and back, so what waits for
+//! the turn in and out of the week comes this many frames sooner
+#define TURN_LEAD PBL_IF_ROUND_ELSE(0, 2)
+
 //! From the week, the orbit swaps the section's bubble for the days' as the banner nears the right
-#define DAYS_FROM_WEEK_DELAY FRAMES(5)
+#define DAYS_FROM_WEEK_DELAY FRAMES(5 - TURN_LEAD)
 
 //! Held, Up and Down step on at 150 a minute, as quickly as each step can be followed
 #define STEP_REPEAT_MS 400
@@ -1182,7 +1386,7 @@ static const PropertyAnimationImplementation s_uint32_implementation = {
 
 //! The animations of a transition, played together
 typedef struct Transition {
-  Animation *animations[24];
+  Animation *animations[28];
   int count;
   uint32_t duration;
 } Transition;
@@ -1219,6 +1423,25 @@ static void prv_add_uint32(Transition *transition, uint32_t *field, uint32_t to,
 }
 
 static void prv_schedule_workout_tick(HealthOrbitView *view);
+
+#if !PBL_ROUND
+//! Whether Up and Down page anywhere, to the section or day above or below, or out of the app, for
+//! the arrows to show it, as the stock cards' do; not in a list, where they move its selection
+static void prv_get_arrows(const HealthOrbitView *view, bool *up_out, bool *down_out) {
+  if (view->week) {
+    *up_out = *down_out = false;
+  } else if (view->days) {
+    *up_out = (view->day > 0);
+    *down_out = (view->day < HEALTH_DATA_NUM_DAYS - 1);
+  } else if (view->launch == HealthOrbitLaunchLauncher) {
+    *up_out = *down_out = (view->num_sections > 1);
+  } else {
+    const int position = prv_position(view, view->section);
+    *up_out = (position > 0) || (view->launch == HealthOrbitLaunchQuickDown);
+    *down_out = (position < view->num_sections - 1) || (view->launch == HealthOrbitLaunchQuickUp);
+  }
+}
+#endif
 
 //! Whether the bubbles of the buttons show: on the workout going on, after its countdown
 static bool prv_buttons_shown(const HealthOrbitView *view) {
@@ -1265,6 +1488,13 @@ static void prv_rest(HealthOrbitView *view) {
   view->workout.countdown_from = view->workout.countdown;
   view->workout.time_roll = 0;
   view->workout.button_radius = prv_buttons_shown(view) ? HEALTH_WORKOUT_BUTTON_RADIUS : 0;
+#if !PBL_ROUND
+  bool up;
+  bool down;
+  prv_get_arrows(view, &up, &down);
+  view->arrow_up = up ? HEALTH_ARROW_HEIGHT : 0;
+  view->arrow_down = down ? HEALTH_ARROW_HEIGHT : 0;
+#endif
   prv_schedule_workout_tick(view);
   layer_mark_dirty(&view->layer);
 }
@@ -1290,6 +1520,22 @@ static void prv_transition_stopped(Animation *animation, bool finished, void *co
 }
 
 static void prv_play(HealthOrbitView *view, Transition *transition) {
+#if !PBL_ROUND
+  // The arrows slide out of their slots as the transition starts, and into them for where it goes
+  // as it ends
+  bool up;
+  bool down;
+  prv_get_arrows(view, &up, &down);
+  const uint32_t arrive = (transition->duration > (uint32_t)interpolate_moook_duration())
+                              ? (transition->duration - interpolate_moook_duration())
+                              : 0;
+  prv_add_int16(transition, &view->arrow_up, up ? HEALTH_ARROW_HEIGHT : 0,
+                (up && view->arrow_up == 0) ? arrive : 0, interpolate_moook_duration(),
+                prv_moook_curve);
+  prv_add_int16(transition, &view->arrow_down, down ? HEALTH_ARROW_HEIGHT : 0,
+                (down && view->arrow_down == 0) ? arrive : 0, interpolate_moook_duration(),
+                prv_moook_curve);
+#endif
   view->colors_swapped = false;
   Animation *frame = animation_create();
   animation_set_implementation(frame, &s_frame_implementation);
@@ -1384,9 +1630,9 @@ static void prv_animate_section(HealthOrbitView *view, HealthOrbitSection sectio
   // The orbit keeps turning the way the button turns it, on round past the ends to wrap
   int16_t target = prv_position(view, section) * HEALTH_ORBIT_STEP;
   if (down && target < view->orbit_offset) {
-    target += HEALTH_ORBIT_LENGTH;
+    target += prv_orbit_length(view);
   } else if (!down && target > view->orbit_offset) {
-    target -= HEALTH_ORBIT_LENGTH;
+    target -= prv_orbit_length(view);
   }
   prv_add_orbit_turn(view, &transition, &view->orbit_offset, target, 0);
   prv_play(view, &transition);
@@ -1483,7 +1729,7 @@ static void prv_add_header_slide(HealthOrbitView *view, Transition *transition, 
 //! Each row leaves the notch where the notch is when it starts: the first two four frames into the
 //! turn, then two more a frame
 static uint32_t prv_row_out_delay(int index) {
-  return FRAMES(4 + index / 2);
+  return FRAMES(4 - TURN_LEAD + index / 2);
 }
 
 //! Select, or Back from the days opened from the week: the card's rings snap back and its bubbles
@@ -1592,7 +1838,7 @@ static void prv_animate_week_out(HealthOrbitView *view, bool to_day) {
   prv_add_int16(&transition, &view->workout.button_radius, 0, 0, interpolate_moook_duration(),
                 prv_shrink_curve);
 
-  const uint32_t turn_delay = FRAMES(3);
+  const uint32_t turn_delay = FRAMES(3 - TURN_LEAD);
   prv_add_int16(&transition, &view->turn, 0, turn_delay,
                 interpolate_moook_custom_duration(&s_turn_back), prv_turn_back_curve);
 
@@ -1614,17 +1860,17 @@ static void prv_animate_week_out(HealthOrbitView *view, bool to_day) {
   const int num_rings = health_orbit_card_get_sweeps(&view->card, view->health_data, sweeps, spans);
   for (int i = 0; i < num_rings; i++) {
     view->card.sweep[i] = 0;
-    prv_add_uint32(&transition, &view->card.sweep[i], sweeps[i], FRAMES(5),
+    prv_add_uint32(&transition, &view->card.sweep[i], sweeps[i], FRAMES(5 - TURN_LEAD),
                    interpolate_moook_custom_duration(&s_sweep_back), prv_sweep_back_curve);
     // The track sweeps in with it
     view->card.track[i] = 0;
-    prv_add_uint32(&transition, &view->card.track[i], spans[i], FRAMES(5),
+    prv_add_uint32(&transition, &view->card.track[i], spans[i], FRAMES(5 - TURN_LEAD),
                    interpolate_moook_custom_duration(&s_sweep_back), prv_sweep_back_curve);
   }
   for (int i = 0; i < health_orbit_card_get_num_bubbles(&view->card); i++) {
     view->card.bubble_radius[i] = 0;
     prv_add_int16(&transition, &view->card.bubble_radius[i], HEALTH_ORBIT_CARD_BUBBLE_RADIUS,
-                  FRAMES(6 + i), interpolate_moook_duration(), prv_moook_curve);
+                  FRAMES(6 - TURN_LEAD + i), interpolate_moook_duration(), prv_moook_curve);
   }
   if (!to_day) {
     prv_add_int16(&transition, &view->neighbour_radius, NEIGHBOUR_BUBBLE_RADIUS, FRAMES(6),
@@ -1989,7 +2235,7 @@ static void prv_step(HealthOrbitView *view, bool down, bool repeating) {
     return;
   }
   int next = prv_position(view, view->section) + (down ? 1 : -1);
-  if (next < 0 || next >= HealthOrbitSectionCount) {
+  if (next < 0 || next >= view->num_sections) {
     switch (view->launch) {
       case HealthOrbitLaunchQuickUp:
       case HealthOrbitLaunchQuickDown:
@@ -2002,9 +2248,9 @@ static void prv_step(HealthOrbitView *view, bool down, bool repeating) {
       case HealthOrbitLaunchCount:
         break;
     }
-    next = (next < 0) ? (HealthOrbitSectionCount - 1) : 0;
+    next = (next < 0) ? (view->num_sections - 1) : 0;
   }
-  prv_animate_section(view, s_orbit_order[view->launch][next], down);
+  prv_animate_section(view, view->order[next], down);
 }
 
 static void prv_up_down_click_handler(ClickRecognizerRef recognizer, void *context) {
@@ -2026,6 +2272,11 @@ static void prv_select_click_handler(ClickRecognizerRef recognizer, void *contex
     prv_animate_days_in(view);
   } else if (health_orbit_week_has_section(view->section)) {
     prv_animate_week_in(view);
+#ifdef CONFIG_HRM
+  } else if (view->section == HealthOrbitSectionHeart) {
+    // The stock heart rate card's detail, its chart and zones
+    health_hr_detail_card_push(view->health_data);
+#endif
   }
 }
 
@@ -2083,6 +2334,12 @@ HealthOrbitView *health_orbit_view_create(HealthData *health_data) {
     .launch = prv_launch(),
     .neighbour_radius = NEIGHBOUR_BUBBLE_RADIUS,
   };
+  for (int i = 0; i < HEALTH_ORBIT_NUM_SECTIONS; i++) {
+    const HealthOrbitSection section = s_orbit_order[view->launch][i];
+    if (prv_has_section(section)) {
+      view->order[view->num_sections++] = section;
+    }
+  }
   for (int i = 0; i < HealthOrbitSectionCount; i++) {
     view->icons[i] = prv_create_icon(i, SELECTED_ICON_SIZE);
   }
@@ -2109,16 +2366,12 @@ HealthOrbitView *health_orbit_view_create(HealthData *health_data) {
   layer_add_child(root, &view->layer);
 
   const HealthLaunchArgs launch_args = {.args = app_launch_get_args()};
-  switch (launch_args.card_type) {
-    case HealthCardType_Sleep:
-      prv_show_section(view, HealthOrbitSectionSleep);
-      break;
-    case HealthCardType_Workout:
-      prv_show_workout(view, launch_args.end_workout);
-      break;
-    default:
-      prv_show_section(view, HealthOrbitSectionToday);
-      break;
+  if (launch_args.card_type == HealthCardType_Sleep) {
+    prv_show_section(view, HealthOrbitSectionSleep);
+  } else if (HEALTH_ORBIT_WORKOUT && launch_args.card_type == HealthCardType_Workout) {
+    prv_show_workout(view, launch_args.end_workout);
+  } else {
+    prv_show_section(view, HealthOrbitSectionToday);
   }
   return view;
 }
