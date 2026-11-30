@@ -169,24 +169,70 @@ static bool prv_is_day_history_key(const uint8_t *key, int key_len) {
   return key_len > prefix_len && !memcmp(key, DAY_HISTORY_KEY_PREFIX, prefix_len);
 }
 
+//! Days of the phone's history not taken in full are warned of at most this often
+#define PHONE_DAY_WARN_INTERVAL_S (10 * PBL_SEC_PER_MIN)
+
+static struct {
+  uint32_t last_s;
+  uint16_t since;
+  bool warned;
+} s_phone_day_warn;
+
+//! Warns of a day of the phone's history the watch did not take in full, and why, at most once in
+//! a while: the days not warned of meanwhile are counted in the next warning
+static void prv_warn_phone_day(int days_ago, bool partly, const char *why) {
+  const uint32_t now_s = time_get_uptime_seconds();
+  if (s_phone_day_warn.warned && now_s - s_phone_day_warn.last_s < PHONE_DAY_WARN_INTERVAL_S) {
+    s_phone_day_warn.since++;
+    return;
+  }
+  PBL_LOG_WRN("Phone day %d ago %s: %s, %" PRIu16 " more since", days_ago,
+              partly ? "partly taken" : "dropped", why, s_phone_day_warn.since);
+  s_phone_day_warn.last_s = now_s;
+  s_phone_day_warn.since = 0;
+  s_phone_day_warn.warned = true;
+}
+
+static void prv_warn_phone_day_result(int days_ago, ActivityPhoneDayResult result) {
+  switch (result) {
+    case ActivityPhoneDayTaken:
+      return;
+    case ActivityPhoneDayHealthOff:
+      prv_warn_phone_day(days_ago, false /* partly */, "Health is off");
+      return;
+    case ActivityPhoneDayNotInHistory:
+      prv_warn_phone_day(days_ago, false /* partly */, "tracking has not run since");
+      return;
+    case ActivityPhoneDayNoStorage:
+      prv_warn_phone_day(days_ago, true /* partly */, "no activity settings file");
+      return;
+    case ActivityPhoneDayDeepWithoutSleep:
+      prv_warn_phone_day(days_ago, true /* partly */, "deep sleep without sleep");
+      return;
+  }
+}
+
 //! Hands a day of the phone's history to the activity service, if the watch keeps that day
 static void prv_take_day_history(const uint8_t *val, int val_len) {
-  DayHistoryData data;
-  if (val_len < (int)sizeof(data)) {
-    return;
-  }
-  memcpy(&data, val, sizeof(data));
-  if (data.version != CURRENT_DAY_HISTORY_VERSION) {
-    return;
-  }
+  DayHistoryData data = {};
+  memcpy(&data, val, PBL_MIN(val_len, (int)sizeof(data)));
   // The day of its noon, which a change to or from daylight saving time leaves on that day
   const int today = time_util_get_day(pbl_realtime());
-  const int day = time_util_get_day(data.day_start_utc + PBL_SEC_PER_DAY / 2);
-  if (day > today || today - day >= ACTIVITY_HISTORY_DAYS) {
+  const int days_ago = today - time_util_get_day(data.day_start_utc + PBL_SEC_PER_DAY / 2);
+  if (val_len < (int)sizeof(data)) {
+    prv_warn_phone_day(days_ago, false /* partly */, "record too short");
+    return;
+  }
+  if (data.version != CURRENT_DAY_HISTORY_VERSION) {
+    prv_warn_phone_day(days_ago, false /* partly */, "unknown version");
+    return;
+  }
+  if (days_ago < 0 || days_ago >= ACTIVITY_HISTORY_DAYS) {
+    prv_warn_phone_day(days_ago, false /* partly */, "not a day kept, time zone?");
     return;
   }
   ActivityPhoneDay phone_day = {
-    .days_ago = today - day,
+    .days_ago = days_ago,
     .flags = data.flags,
     .steps = data.steps,
     .active_kcalories = data.active_kcalories,
@@ -204,9 +250,10 @@ static void prv_take_day_history(const uint8_t *val, int val_len) {
       .length_min = data.deep_spans[i].length_min,
     };
   }
-  PBL_LOG_DBG("Got day history, %d days ago, flags 0x%" PRIx32 ", sleep: %" PRIu32 "",
-              phone_day.days_ago, data.flags, data.sleep_duration);
-  activity_set_phone_day(&phone_day);
+  PBL_LOG_DBG("Got day history, %d days ago, flags 0x%" PRIx32 ", sleep: %" PRIu32
+              ", deep: %" PRIu32 "",
+              days_ago, data.flags, data.sleep_duration, data.deep_sleep_duration);
+  prv_warn_phone_day_result(days_ago, activity_set_phone_day(&phone_day));
 }
 
 //! Tell the activity service that it needs to update its "current" values (non typicals / averages)
@@ -400,6 +447,7 @@ bool health_db_set_typical_values(ActivityMetric metric, enum pbl_weekday day, u
 /////////////////////////
 
 void health_db_init(void) {
+  s_phone_day_warn = (typeof(s_phone_day_warn)){};
 }
 
 int health_db_insert(const uint8_t *key, int key_len, const uint8_t *val, int val_len) {
