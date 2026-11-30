@@ -262,6 +262,14 @@ typedef enum {
   /** Last key of the deep sleep of past nights. */
   ActivitySettingsKeySleepDeepSpansLast =
       ActivitySettingsKeySleepDeepSpansFirst + ACTIVITY_HISTORY_DAYS - 1,
+  /**
+   * First key of the days entered on the phone (@ref ActivitySettingsPhoneNight), one key a day:
+   * the day of day index d is at First + d % @ref ACTIVITY_HISTORY_DAYS.
+   */
+  ActivitySettingsKeyPhoneNightFirst,
+  /** Last key of the days entered on the phone. */
+  ActivitySettingsKeyPhoneNightLast =
+      ActivitySettingsKeyPhoneNightFirst + ACTIVITY_HISTORY_DAYS - 1,
 } ActivitySettingsKey;
 
 /**
@@ -276,6 +284,25 @@ typedef struct {
   /** The night's deep sleep. */
   ActivitySleepDeepSpans spans;
 } ActivitySettingsSleepDeepSpans;
+
+/**
+ * @brief A day whose night or movement was entered on the phone, as stored in the settings file.
+ *
+ * Its deep sleep is kept with the nights' (@ref ActivitySettingsSleepDeepSpans). A record of
+ * another size, or of another day than its key is read for, is ignored.
+ */
+typedef struct {
+  /** Day index (time_util_get_day()) of the day. */
+  uint16_t day;
+  /** ACTIVITY_PHONE_DAY_MANUAL_ flags. */
+  uint16_t flags;
+  /** UTC times the night's sleep began and ended, 0 for a night without sleep. */
+  uint32_t start_utc;
+  uint32_t end_utc;
+  /** Sleep and deep sleep, in minutes. */
+  uint16_t total_min;
+  uint16_t deep_min;
+} ActivitySettingsPhoneNight;
 
 /**
  * @brief Today's step metrics.
@@ -588,6 +615,9 @@ typedef struct {
 
   /** A new sleep session was registered. */
   bool sleep_sessions_modified;
+
+  /** Today's record of @ref ActivitySettingsKeyPhoneNightFirst, if it is today's. */
+  ActivitySettingsPhoneNight phone_night;
 
   // Exit time for the last sleep/step activities we logged. Used to prevent logging the same event
   // more than once.
@@ -918,6 +948,27 @@ ActivityScalarStore activity_metrics_prv_steps_per_minute(void);
  * @param value Value, in activity_get_metric() units.
  */
 void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday day, int32_t value);
+
+/** @brief How activity_metrics_prv_set_metric_on_day() changes a value. */
+typedef enum {
+  /** Today's and past values only increase. */
+  ActivityMetricSetRaise,
+  /** Today's value only increases; a past one is overwritten. */
+  ActivityMetricSetReplace,
+} ActivityMetricSetMode;
+
+/**
+ * @brief Set a metric's value on a day of the history, on behalf of the phone.
+ *
+ * Takes the activity mutex.
+ *
+ * @param metric Metric.
+ * @param days_ago Days before today, below @ref ACTIVITY_HISTORY_DAYS.
+ * @param value Value, in activity_get_metric() units.
+ * @param mode How the value changes.
+ */
+void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+                                            ActivityMetricSetMode mode);
 
 /**
  * @brief Force today's value of a metric, possibly decreasing it (QEMU and test injection).

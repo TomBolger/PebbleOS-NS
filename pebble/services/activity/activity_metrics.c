@@ -148,12 +148,13 @@ void activity_metrics_prv_get_metric_info(ActivityMetric metric, ActivityMetricI
 }
 
 // ----------------------------------------------------------------------------------------------
-// Set the value of a given metric.
-// For the current day the cached value is only overridden when `force` is true or the new value is
-// higher than the current one. Historical values can be overridden with any value.
-static void prv_set_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t value,
-                           bool force) {
-  if (!activity_tracking_on()) {
+// Set the value of a given metric on a day of the history.
+// Today's cached value is only overridden when `force` is true or the new value is higher than the
+// current one. Historical values are overridden with any value, or only a higher one when
+// `raise_past` is true.
+static void prv_set_metric(ActivityMetric metric, int days_ago, int32_t value, bool force,
+                           bool raise_past) {
+  if (!activity_tracking_on() || days_ago < 0 || days_ago >= ACTIVITY_HISTORY_DAYS) {
     return;
   }
 
@@ -175,11 +176,10 @@ static void prv_set_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t
 
   ActivityMetricInfo m_info = {};
   activity_metrics_prv_get_metric_info(metric, &m_info);
-  const enum pbl_weekday cur_wday = time_util_get_day_in_week(pbl_realtime());
 
   bool current_value_updated = false;
 
-  if (cur_wday == wday) {
+  if (days_ago == 0) {
     // Update our cached copy of the value when forced, or if it is larger than what we have
     if (m_info.value_p && (force || value > (int32_t)*m_info.value_p)) {
       *m_info.value_p = value;
@@ -194,13 +194,13 @@ static void prv_set_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t
     if (!file) {
       goto unlock;
     }
-    ActivitySettingsValueHistory history;
+    ActivitySettingsValueHistory history = {};
     pbl_settings_get(file, &m_info.settings_key, sizeof(m_info.settings_key), &history,
                      sizeof(history));
 
-    int day = positive_modulo(cur_wday - wday, PBL_DAY_PER_WEEK);
-    if ((int32_t)history.values[day] != value) {
-      history.values[day] = value;
+    const int32_t stored = (int32_t)history.values[days_ago];
+    if (raise_past ? value > stored : value != stored) {
+      history.values[days_ago] = value;
 
       pbl_settings_set(file, &m_info.settings_key, sizeof(m_info.settings_key), &history,
                        sizeof(history));
@@ -234,18 +234,28 @@ unlock:
   pbl_mutex_unlock(&state->mutex);
 }
 
+static int prv_days_ago(enum pbl_weekday wday) {
+  const enum pbl_weekday cur_wday = time_util_get_day_in_week(pbl_realtime());
+  return positive_modulo(cur_wday - wday, PBL_DAY_PER_WEEK);
+}
+
 // ----------------------------------------------------------------------------------------------
 // Set the value of a given metric. The current day's value is only overridden if the new value is
 // higher; historical values can be overridden with any value.
 void activity_metrics_prv_set_metric(ActivityMetric metric, enum pbl_weekday wday, int32_t value) {
-  prv_set_metric(metric, wday, value, false /* force */);
+  prv_set_metric(metric, prv_days_ago(wday), value, false /* force */, false /* raise_past */);
+}
+
+void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+                                            ActivityMetricSetMode mode) {
+  prv_set_metric(metric, days_ago, value, false /* force */, mode == ActivityMetricSetRaise);
 }
 
 // ----------------------------------------------------------------------------------------------
 // Force the current day's value of a metric to an exact value (may also decrease it). Intended for
 // QEMU/test injection of health data.
 void activity_metrics_set_metric_exact(ActivityMetric metric, int32_t value) {
-  prv_set_metric(metric, time_util_get_day_in_week(pbl_realtime()), value, true /* force */);
+  prv_set_metric(metric, 0, value, true /* force */, false /* raise_past */);
 }
 
 // ----------------------------------------------------------------------------------------------
