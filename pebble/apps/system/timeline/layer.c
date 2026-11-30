@@ -1681,15 +1681,15 @@ static void prv_draw_round_flip(GContext *ctx, const GRect *layer_bounds, const 
 
 #if PBL_ROUND
 //! Fills the compact list's sidebar: the arc's circle, its edge where the sidebar's is, with its
-//! notch in the middle, one span per row. Wider than the display, as it starts the intro, it fills
-//! it, notch and all.
+//! notch in the middle, one span per row. The notch is part of the edge, so it stays with it as the
+//! intro and exit move it; wider than the display, the sidebar fills it, notch and all.
 static void prv_draw_list_arc(GContext *ctx, const GRect *layer_bounds, int16_t sidebar_width,
-                              bool on_right, bool notched) {
+                              bool on_right) {
   const TimelineListSidebar sidebar = {
     .height = layer_bounds->size.h,
     .center_inset = sidebar_width - LIST_ARC_RADIUS - 1,
     .radius = LIST_ARC_RADIUS,
-    .notch_width = notched ? prv_get_style()->sidebar_arrow_size.w : 0,
+    .notch_width = prv_get_style()->sidebar_arrow_size.w,
     .notch_height = prv_get_style()->sidebar_arrow_size.h,
   };
   for (int16_t y = 0; y < layer_bounds->size.h; y++) {
@@ -1735,12 +1735,11 @@ static void prv_update_proc(struct Layer *layer, GContext *ctx) {
   const GRect sidebar_rect = GRect(sidebar_x, 0, sidebar_width, bounds->size.h);
   graphics_context_set_fill_color(ctx, timeline_layer->sidebar_color);
 
-  // On round displays, draw the round flip effect, or the compact list's arc, if we're animating
-  // the intro or exit and then return early so we don't draw the arrow notch
+  // On round displays, draw the compact list's arc, notch included, or the round flip effect if
+  // we're animating the intro or exit and then return early so we don't draw the arrow notch
 #if PBL_ROUND
   if (timeline_layer->compact) {
-    prv_draw_list_arc(ctx, bounds, sidebar_width, timeline_layer_sidebar_is_on_right(),
-                      !timeline_layer->animating_intro_or_exit);
+    prv_draw_list_arc(ctx, bounds, sidebar_width, timeline_layer_sidebar_is_on_right());
     return;
   } else if (timeline_layer->animating_intro_or_exit) {
     prv_draw_round_flip(ctx, bounds, bounds->size.w - sidebar_width,

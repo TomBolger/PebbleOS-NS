@@ -81,6 +81,9 @@ typedef struct ListViewConfig {
   AnimationProgress scroll_progress;
   //! Number of pins to scroll back past after the scrolls
   int num_back_scrolls;
+  //! Whether the intro or exit is playing when rendering, the sidebar this wide, or at rest if 0
+  bool intro_or_exit;
+  int16_t sidebar_width;
 } ListViewConfig;
 
 static void prv_add_timeline_item(const TimelineItemConfig *config, bool past, uint8_t pin_index) {
@@ -334,6 +337,10 @@ static void prv_create_list_view_and_render(ListViewConfig *config) {
     prv_assert_title_centered(&window, &timeline_layer);
   }
 #endif
+  timeline_layer.animating_intro_or_exit = config->intro_or_exit;
+  if (config->sidebar_width) {
+    timeline_layer_set_sidebar_width(&timeline_layer, config->sidebar_width);
+  }
   window_render(&window, fake_graphics_context_get_context());
 #if PBL_ROUND
   if (!day_separator_shown) {
@@ -838,6 +845,53 @@ void test_timeline_list_view__content_sizes_compact_description_from_after(void)
     }
   }
   screen_grid_check(&grid, TEST_PBI_FILE);
+}
+
+#if PBL_ROUND
+//! Where the round sidebar starts on row \a y, coming from the middle of the display
+static int16_t prv_sidebar_edge(int16_t y) {
+  const GBitmap *bitmap = &fake_graphics_context_get_context()->dest_bitmap;
+  const GBitmapDataRowInfo row = gbitmap_get_data_row_info(bitmap, y);
+  for (int16_t x = PBL_DISPLAY_WIDTH / 2; x <= row.max_x; x++) {
+    if (row.data[x] == TIMELINE_FUTURE_COLOR.argb) {
+      return x;
+    }
+  }
+  return PBL_DISPLAY_WIDTH;
+}
+#endif
+
+void test_timeline_list_view__round_list_notch_stays_through_intro_and_exit(void) {
+#if PBL_ROUND
+  system_theme_set_content_size(PreferredContentSizeDefault);
+  TimelineItemConfig pins[PBL_ARRAY_SIZE(s_one_liners)];
+  memcpy(pins, s_one_liners, sizeof(pins));
+  ListViewConfig config = {.num_scrolls = 2};
+  prv_render_compact_config(pins, &config);
+  int16_t at_rest[PBL_DISPLAY_HEIGHT];
+  for (int16_t y = 0; y < PBL_DISPLAY_HEIGHT; y++) {
+    at_rest[y] = prv_sidebar_edge(y);
+  }
+  // The notch cuts into the circle's edge, which bulges furthest out in the middle
+  const int16_t middle = PBL_DISPLAY_HEIGHT / 2;
+  const int16_t past_notch = 16;
+  cl_assert(at_rest[middle] > at_rest[middle - past_notch]);
+  cl_assert(at_rest[middle] > at_rest[middle + past_notch]);
+
+  // The intro starts with the sidebar as it rests, notch and all
+  config.intro_or_exit = true;
+  prv_render_compact_config(pins, &config);
+  for (int16_t y = 0; y < PBL_DISPLAY_HEIGHT; y++) {
+    cl_assert_equal_i(prv_sidebar_edge(y), at_rest[y]);
+  }
+
+  // Widening as the timeline exits, the sidebar takes its notch with its edge
+  config.sidebar_width = PBL_DISPLAY_WIDTH / 2;
+  prv_render_compact_config(pins, &config);
+  cl_assert(prv_sidebar_edge(middle) < at_rest[middle]);
+  cl_assert(prv_sidebar_edge(middle) > prv_sidebar_edge(middle - past_notch));
+  cl_assert(prv_sidebar_edge(middle) > prv_sidebar_edge(middle + past_notch));
+#endif
 }
 
 //! Where a move on \a interpolate, \a num_frames long, has taken something from 0 to \a to at its
