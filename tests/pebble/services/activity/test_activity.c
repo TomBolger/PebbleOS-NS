@@ -3741,3 +3741,37 @@ void test_activity__phone_movement(void) {
   activity_set_phone_day(&day);
   cl_assert_equal_i(prv_metric_days_ago(ActivityMetricStepCount, 0), 400);
 }
+
+void test_activity__phone_days_while_not_tracking(void) {
+  // Tracking is stopped, as on the charger: what the phone sends is still taken, as it is sent once
+  activity_metrics_prv_set_metric(ActivityMetricStepCount, PBL_WEDNESDAY, 2222);
+  cl_assert_equal_i(prv_metric_days_ago(ActivityMetricStepCount, 1), 2222);
+  ActivityPhoneDay day = {.days_ago = 10, .flags = ACTIVITY_PHONE_DAY_MOVEMENT, .steps = 8000};
+  activity_set_phone_day(&day);
+  cl_assert_equal_i(prv_metric_days_ago(ActivityMetricStepCount, 10), 8000);
+  const ActivityPhoneDay night = prv_phone_night(3);
+  activity_set_phone_day(&night);
+  prv_assert_night(3, 300, 60, 23 * 60, 4 * 60);
+
+  // Charging past midnight leaves the history unshifted until tracking runs again: a day sent
+  // meanwhile goes where that day is once it has shifted
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+  activity_stop_tracking();
+  fake_sys_work_callbacks_invoke_pending();
+  fake_rtc_increment_time(PBL_SEC_PER_DAY);
+  day = (ActivityPhoneDay){.days_ago = 2, .flags = ACTIVITY_PHONE_DAY_MOVEMENT, .steps = 5000};
+  activity_set_phone_day(&day);
+  ActivityPhoneDay measured = prv_phone_night(6);
+  measured.flags = ACTIVITY_PHONE_DAY_SLEEP;
+  measured.sleep_seconds = 6 * PBL_SEC_PER_HOUR;
+  activity_set_phone_day(&measured);
+  activity_start_tracking(false /*test_mode*/);
+  fake_sys_work_callbacks_invoke_pending();
+  prv_feed_canned_accel_data(PBL_SEC_PER_MIN, 0, ActivitySleepStateAwake);
+  cl_assert_equal_i(prv_metric_days_ago(ActivityMetricStepCount, 2), 5000);
+  cl_assert_equal_i(prv_metric_days_ago(ActivityMetricStepCount, 11), 8000);
+  prv_assert_night(4, 300, 60, 23 * 60, 4 * 60);
+  prv_assert_night(6, 360, 60, 23 * 60, 4 * 60);
+  prv_assert_night_spans(6, s_phone_night_spans, PBL_ARRAY_SIZE(s_phone_night_spans));
+}
