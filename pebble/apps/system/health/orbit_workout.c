@@ -18,7 +18,7 @@
 
 #include <applib/graphics/gpath.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 //! The line under the banner, and the middle of the time below it
 #define STATUS_Y (HEALTH_WEEK_ROW_TOP - 8)
@@ -42,7 +42,7 @@
 #define PAUSED_COLOR   GColorChromeYellow
 #define END_COLOR      GColorRed
 
-#define ROW_COLOR        GColorDarkGray
+#define ROW_COLOR GColorDarkGray
 
 static void prv_fill_round_rect(GContext *ctx, GRect box, int16_t radius, GColor color) {
   graphics_context_set_fill_color(ctx, color);
