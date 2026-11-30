@@ -736,10 +736,8 @@ static void prv_draw_sleep(GContext *ctx, GSize display, const HealthOrbitCard *
 
   char title[24];
   if (day->days_ago) {
-    char date[24];
-    prv_format_date(date, sizeof(date), card->section, day->days_ago);
-    /// The title of the Sleep card of a night before last night, as "NIGHT OF TUE 24 NOV"
-    snprintf(title, sizeof(title), pbl_i18n_get("NIGHT OF %s", i18n_owner), date);
+    // The date the night ended on, as the phone names it
+    prv_format_date(title, sizeof(title), card->section, day->days_ago);
   } else {
     /// The title of the Sleep card of the round Health app
     strncpy(title, pbl_i18n_get("LAST NIGHT", i18n_owner), sizeof(title) - 1);
@@ -1160,7 +1158,7 @@ GColor health_orbit_section_bg_color(HealthOrbitSection section) {
 
 void health_orbit_section_day_time(HealthOrbitSection section, int days_ago,
                                    struct pbl_tm *tm_out) {
-  health_orbit_day_time((section == HealthOrbitSectionSleep) ? days_ago + 1 : days_ago, tm_out);
+  health_orbit_day_time(days_ago, tm_out);
 }
 
 int health_orbit_card_get_num_bubbles(const HealthOrbitCard *card) {
