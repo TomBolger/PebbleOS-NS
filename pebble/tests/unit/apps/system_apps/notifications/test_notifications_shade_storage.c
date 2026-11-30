@@ -16,13 +16,15 @@ static NotificationShade s_shade;
 
 // Preferences: Grouping on unless a test turns it off, Group by App, Silent closed
 static bool s_grouping;
+static bool s_group_by_app;
+static NotificationGroupingRange s_grouping_range;
 
 bool alerts_preferences_get_notification_grouping(void) {
   return s_grouping;
 }
 
 bool alerts_preferences_get_notification_group_by_app(void) {
-  return true;
+  return s_group_by_app;
 }
 
 static uint8_t s_collapsed_sections;
@@ -55,7 +57,7 @@ void alerts_preferences_set_notification_closed_stacks(
 #endif
 
 NotificationGroupingRange alerts_preferences_get_notification_grouping_range(void) {
-  return NotificationGroupingRange_Never;
+  return s_grouping_range;
 }
 
 // Stored notifications: id, section attribute and stack id, iterated as storage does
@@ -147,6 +149,8 @@ static uint8_t prv_row_item_id(uint16_t index) {
 PBL_TEST_SETUP(notifications_shade_storage) {
   fake_pbl_malloc_clear_tracking();
   s_grouping = true;
+  s_group_by_app = true;
+  s_grouping_range = NotificationGroupingRange_Never;
   s_collapsed_sections = NOTIFICATION_SHADE_DEFAULT_COLLAPSED;
   s_num_stored = 0;
 #ifdef CONFIG_NOTIFICATION_MIRROR
@@ -183,6 +187,29 @@ PBL_TEST(notifications_shade_storage, without_sections_stack_by_app) {
   pbl_test_assert_eq(notification_shade_item(&s_shade, 0)->id.byte0, 3);
   pbl_test_assert_eq(notification_shade_item(&s_shade, 1)->id.byte0, 1);
   pbl_test_assert_eq(notification_shade_item(&s_shade, 2)->id.byte0, 2);
+}
+
+//! A phone mirroring its shade has no Group by: notifications it doesn't stack stack by app
+//! whatever Group by and Range were left at.
+PBL_TEST(notifications_shade_storage, mirror_stacks_by_app_whatever_group_by_holds) {
+  notification_shade_deinit(&s_shade);
+  s_group_by_app = false;
+  s_grouping_range = NotificationGroupingRange_All;
+  notification_shade_init_with_prefs(&s_shade);
+  prv_add(1, 100, "WhatsApp", -1);
+  prv_add(2, 200, "WhatsApp", -1);
+  notification_shade_rebuild(&s_shade);
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  pbl_test_assert(s_shade.group_by_app);
+  pbl_test_assert(!s_shade.group_by_sender);
+  prv_assert_row(1, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2);
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 2);
+#else
+  // Group by Sender, as stock does
+  pbl_test_assert(!s_shade.group_by_app);
+  pbl_test_assert(s_shade.group_by_sender);
+#endif
 }
 
 //! Without an app name there is nothing to stack by.
