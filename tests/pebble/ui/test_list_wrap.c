@@ -54,16 +54,53 @@ void test_list_wrap__up_is_the_mirror_of_down(void) {
   prv_assert_laps(false, LONG_CONTENT_H, LONG_TOP, LONG_BOTTOM);
 }
 
-void test_list_wrap__a_list_that_fits_goes_all_the_way_round(void) {
-  // Three rows centred in the frame: the list rests in one place for every selection, so the wrap
-  // carries it out of one edge and back in at the other, a row's gap behind it
-  const int16_t content_h = 3 * ROW_H;
-  const int16_t offset = (FRAME_H - content_h) / 2;
-  const ListWrapLaps laps = list_wrap_laps(true, FRAME_H, content_h, offset, offset);
-  cl_assert_equal_i(laps.from_shift, content_h + ROW_H);
-  cl_assert_equal_i(laps.loop, -(content_h + ROW_H));
-  prv_assert_laps(true, content_h, offset, offset);
-  prv_assert_laps(false, content_h, offset, offset);
+static int s_updates;
+static int s_stops;
+static int16_t s_last_shift;
+
+static void prv_update(ListWrap *wrap, void *context) {
+  s_updates++;
+  s_last_shift = list_wrap_shift(wrap);
+}
+
+static void prv_stopped(ListWrap *wrap, void *context) {
+  s_stops++;
+  cl_assert_equal_p(wrap->animation, nullptr);
+}
+
+void test_list_wrap__a_list_that_fits_bounces(void) {
+  // A list resting in one place whatever is selected is drawn once, where it rests, and only its
+  // highlight moves
+  const ListWrapLaps laps = list_wrap_bounce(ROW_H, ROW_H);
+  cl_assert(list_wrap_bounces(laps));
+  cl_assert_equal_i(laps.from_shift, 0);
+  cl_assert_equal_i(laps.loop, 0);
+  // From where something else left it, it settles where it rests with the same curve
+  cl_assert_equal_i(list_wrap_bounce(ROW_H - 12, ROW_H).from_shift, -12);
+  // A wrap round the loop is never a bounce
+  cl_assert(
+      !list_wrap_bounces(list_wrap_laps(true, FRAME_H, LONG_CONTENT_H, LONG_BOTTOM, LONG_TOP)));
+  cl_assert(
+      !list_wrap_bounces(list_wrap_laps(false, FRAME_H, LONG_CONTENT_H, LONG_TOP, LONG_BOTTOM)));
+}
+
+void test_list_wrap__a_bounce_moves_the_highlight_end_to_end(void) {
+  s_updates = 0;
+  s_stops = 0;
+  ListWrap wrap;
+  cl_assert(
+      list_wrap_start(&wrap, list_wrap_bounce(ROW_H, ROW_H), prv_update, prv_stopped, nullptr));
+  // The highlight starts on the last row and lands on the first, the list staying put
+  cl_assert_equal_i(list_wrap_shift(&wrap), 0);
+  cl_assert_equal_i(list_wrap_interpolate(&wrap, 2 * ROW_H, 0), 2 * ROW_H);
+  wrap.progress = ANIMATION_NORMALIZED_MAX / 2;
+  cl_assert_equal_i(list_wrap_shift(&wrap), 0);
+  const int16_t middle = list_wrap_interpolate(&wrap, 2 * ROW_H, 0);
+  cl_assert((middle > 0) && (middle < 2 * ROW_H));
+  list_wrap_stop(&wrap);
+  cl_assert_equal_i(s_stops, 1);
+  cl_assert_equal_i(s_last_shift, 0);
+  cl_assert_equal_i(list_wrap_interpolate(&wrap, 2 * ROW_H, 0), 0);
 }
 
 void test_list_wrap__a_list_stopping_at_its_ends_closes_the_loop(void) {
@@ -92,20 +129,6 @@ void test_list_wrap__curve_is_a_round_list_step(void) {
   // Moook: it eases in the way it goes and settles back from a little past the end
   cl_assert(list_wrap_curve(ANIMATION_NORMALIZED_MAX / 4, 208, 0) < 208);
   cl_assert(list_wrap_curve(ANIMATION_NORMALIZED_MAX * 65 / 100, 208, 0) < 0);
-}
-
-static int s_updates;
-static int s_stops;
-static int16_t s_last_shift;
-
-static void prv_update(ListWrap *wrap, void *context) {
-  s_updates++;
-  s_last_shift = list_wrap_shift(wrap);
-}
-
-static void prv_stopped(ListWrap *wrap, void *context) {
-  s_stops++;
-  cl_assert_equal_p(wrap->animation, nullptr);
 }
 
 void test_list_wrap__stop_lands_it_once(void) {

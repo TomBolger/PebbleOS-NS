@@ -24,6 +24,14 @@ ListWrapLaps list_wrap_laps(bool down, int16_t frame_h, int16_t content_h, int16
   };
 }
 
+ListWrapLaps list_wrap_bounce(int16_t from_offset, int16_t to_offset) {
+  return (ListWrapLaps){.from_shift = (int16_t)(from_offset - to_offset)};
+}
+
+bool list_wrap_bounces(ListWrapLaps laps) {
+  return laps.loop == 0;
+}
+
 uint32_t list_wrap_duration(void) {
   return interpolate_moook_soft_duration(LIST_WRAP_FRAMES_MID);
 }
