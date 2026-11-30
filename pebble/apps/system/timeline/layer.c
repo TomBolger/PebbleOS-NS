@@ -645,7 +645,7 @@ static int prv_list_side(TimelineLayer *layer, int16_t row) {
 
 //! Where a pin's icon rests on the arc, like a spoke from its title: the selected pin's at the
 //! notch, the others' beside their title as far as they stay wholly in view and clear of the
-//! selected one. Where a pin's title is off screen, its icon is wholly out of view too.
+//! selected one. Where a pin's title is off screen, its icon waits at the display's edge, in view.
 static int32_t prv_list_rest_icon_angle(TimelineLayer *layer, const TimelineListPinView *pin,
                                         const GRect *frame, bool selected,
                                         const GRect *selected_frame, int32_t selected_angle) {
@@ -653,9 +653,6 @@ static int32_t prv_list_rest_icon_angle(TimelineLayer *layer, const TimelineList
   const int16_t row = frame->origin.y + pin->placement.anchor_y;
   const int side = selected ? prv_list_side(layer, row)
                             : ((frame->origin.y < selected_frame->origin.y) ? -1 : 1);
-  if (row < 0 || row >= layer->layer.bounds.size.h) {
-    return prv_list_hidden_angle(list, side);
-  }
   const int32_t max_angle = prv_list_max_angle(list);
   int32_t angle = timeline_list_arc_row_angle(&list->arc, LIST_ARC_ICON_DISTANCE, row);
   angle = PBL_CLAMP(angle, -max_angle, max_angle);
@@ -752,13 +749,14 @@ static void prv_list_pin_place(TimelineLayer *layer, TimelineListPinView *pin) {
   int16_t reach_bottom = screen_height - edge_bottom;
 #if PBL_ROUND
   // On round, it rests out as far as its time and title show whole beside the circle, its
-  // padding above them. Pushed further, it shows while its time and title rows are on screen,
-  // the display cutting off what does not fit: better most of a pin than none of it
+  // padding above them. Pushed further, it stays beside the selected pin on the wheel however
+  // far off screen that takes it, the display cutting off what does not fit, as a rolodex's
+  // cards do
   const int16_t band_top = timeline_list_arc_band(
       &layer->list.arc, timeline_layout_get_head_width(pin->layout), &edge_bottom);
   edge_top = band_top - TIMELINE_LAYOUT_COMPACT_PADDING_TOP;
-  reach_top = -TIMELINE_LAYOUT_COMPACT_PADDING_TOP;
-  reach_bottom = screen_height - LIST_MARGIN + height - pin->placement.anchor_y;
+  reach_top = TIMELINE_LIST_REACH_ANY_TOP;
+  reach_bottom = TIMELINE_LIST_REACH_ANY_BOTTOM;
 #endif
   pin->placement = (TimelineListPin){
     .height = height,

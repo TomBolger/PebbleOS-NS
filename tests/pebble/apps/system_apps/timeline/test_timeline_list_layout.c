@@ -141,6 +141,32 @@ void test_timeline_list_layout__tall_details_push_neighbours_off(void) {
   cl_assert(shown[0] && !shown[2]);
 }
 
+void test_timeline_list_layout__wheel_keeps_neighbours_beside(void) {
+  // Pins that show however far off screen stay the gap from the selected pin, as on a wheel
+  TimelineListPin pin = prv_pin(200);
+  pin.anchor_y = 20;
+  TimelineListPin neighbour = prv_pin(120);
+  neighbour.reach_top = TIMELINE_LIST_REACH_ANY_TOP;
+  neighbour.reach_bottom = TIMELINE_LIST_REACH_ANY_BOTTOM;
+  const TimelineListPin pins[] = {neighbour, pin, neighbour};
+  int16_t tops[3];
+  bool shown[3];
+  prv_arrange(&s_centered, pins, 3, 1, tops, shown);
+  cl_assert(shown[0] && shown[2]);
+  cl_assert_equal_i(tops[1] + 20, HEIGHT / 2);
+  cl_assert_equal_i(tops[0] + 120 + GAP, tops[1]);
+  cl_assert(tops[0] < 0);
+  cl_assert_equal_i(tops[1] + 200 + GAP, tops[2]);
+  cl_assert(tops[2] >= HEIGHT);
+  // With room, they still rest out at the edges
+  neighbour.height = 80;
+  const TimelineListPin short_pins[] = {neighbour, prv_pin(20), neighbour};
+  prv_arrange(&s_centered, short_pins, 3, 1, tops, shown);
+  cl_assert(shown[0] && shown[2]);
+  cl_assert_equal_i(tops[0], EDGE);
+  cl_assert_equal_i(tops[2] + 80, HEIGHT - EDGE);
+}
+
 void test_timeline_list_layout__top_room_pushes_previous_off(void) {
   // Aligned to the top, the selected pin and the next fit, but not with the previous one
   const TimelineListPin pins[] = {prv_pin(50), prv_pin(140), prv_pin(50)};

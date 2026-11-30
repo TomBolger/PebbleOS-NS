@@ -30,10 +30,14 @@ typedef struct TimelineListPin {
   int16_t edge_top;
   int16_t edge_bottom;
   //! Highest its top, and lowest its bottom, can be for it to show when it is not selected, the
-  //! display cutting off what is beyond its edges.
+  //! display cutting off what is beyond its edges. TIMELINE_LIST_REACH_ANY_TOP and _BOTTOM keep
+  //! it beside the selected pin however far off screen that is.
   int16_t reach_top;
   int16_t reach_bottom;
 } TimelineListPin;
+
+#define TIMELINE_LIST_REACH_ANY_TOP    INT16_MIN
+#define TIMELINE_LIST_REACH_ANY_BOTTOM INT16_MAX
 
 //! Where the list rests.
 typedef enum TimelineListAlign {
