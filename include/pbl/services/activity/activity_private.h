@@ -966,8 +966,9 @@ typedef enum {
  * @param days_ago Days before today, below @ref ACTIVITY_HISTORY_DAYS.
  * @param value Value, in activity_get_metric() units.
  * @param mode How the value changes.
+ * @return true if the value changed.
  */
-void activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
+bool activity_metrics_prv_set_metric_on_day(ActivityMetric metric, int days_ago, int32_t value,
                                             ActivityMetricSetMode mode);
 
 /**
