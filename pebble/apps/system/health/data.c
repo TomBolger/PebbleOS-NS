@@ -12,6 +12,7 @@
 #include <pbl/kernel/time.h>
 #include <pbl/logging/logging.h>
 #include <pbl/services/activity/activity_calculators.h>
+#include <pbl/services/activity/activity_private.h>
 #include <pbl/services/activity/workout_service.h>
 #include <pbl/services/time.h>
 #include <pbl/util/math.h>
@@ -294,6 +295,52 @@ const HealthSpans *health_data_deep_sleep_spans_get(HealthData *health_data, int
 }
 #endif
 
+static bool prv_is_sleep_session(ActivitySessionType type) {
+  return type == ActivitySessionType_Sleep || type == ActivitySessionType_RestfulSleep ||
+         type == ActivitySessionType_Nap || type == ActivitySessionType_RestfulNap;
+}
+
+//! Last night entered on the phone takes the place of the sleep the watch measured of it, as its
+//! sleep and its stretches of deep sleep from when it began
+PBL_T_STATIC void prv_use_phone_last_night(HealthData *health_data) {
+  time_t start_utc, end_utc;
+  if (!activity_get_phone_last_night(&start_utc, &end_utc)) {
+    return;
+  }
+  // Sleep ending after 9pm is tonight's
+  const time_t tonight_utc =
+      time_start_of_today() + ACTIVITY_LAST_SLEEP_MINUTE_OF_DAY * PBL_SEC_PER_MIN;
+  ActivitySession *sessions = health_data->activity_sessions;
+  unsigned int count = 0;
+  for (unsigned int i = 0; i < health_data->num_activity_sessions; i++) {
+    const ActivitySession *session = &sessions[i];
+    const time_t session_end_utc = session->start_utc + session->length_min * PBL_SEC_PER_MIN;
+    if (!prv_is_sleep_session(session->type) || session_end_utc > tonight_utc) {
+      sessions[count++] = *session;
+    }
+  }
+  if (start_utc && end_utc > start_utc && count < ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT) {
+    sessions[count++] = (ActivitySession){
+      .type = ActivitySessionType_Sleep,
+      .start_utc = start_utc,
+      .length_min = (end_utc - start_utc) / PBL_SEC_PER_MIN,
+    };
+    ActivitySleepDeepSpans night;
+    if (activity_get_sleep_deep_spans(1, &night)) {
+      for (int i = 0; i < ACTIVITY_SLEEP_DEEP_SPANS_MAX && night.spans[i].length_min &&
+                      count < ACTIVITY_MAX_ACTIVITY_SESSIONS_COUNT;
+           i++) {
+        sessions[count++] = (ActivitySession){
+          .type = ActivitySessionType_RestfulSleep,
+          .start_utc = start_utc + night.spans[i].start_min * PBL_SEC_PER_MIN,
+          .length_min = night.spans[i].length_min,
+        };
+      }
+    }
+  }
+  health_data->num_activity_sessions = count;
+}
+
 // API Functions
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -372,6 +419,7 @@ void health_data_update(HealthData *health_data) {
       prv_merge_adjacent_sessions(session, previous_session);
       previous_session = session;
     }
+    prv_use_phone_last_night(health_data);
   }
 
 #if PBL_ROUND
