@@ -16,6 +16,17 @@
 #include <resource/resource.h>
 #include <resource/resource_ids.auto.h>
 
+// The moves the timeline makes between pins, as it makes them on this display
+#if PBL_ROUND
+#define UP_DOWN_DURATION_MS             TIMELINE_ROUND_LIST_UP_DOWN_ANIMATION_DURATION_MS
+#define UP_DOWN_INTERPOLATE             timeline_animation_interpolate_round_list_moook_soft
+#define UP_DOWN_INTERPOLATE_SECOND_HALF timeline_animation_interpolate_round_list_moook_second_half
+#else
+#define UP_DOWN_DURATION_MS             TIMELINE_UP_DOWN_ANIMATION_DURATION_MS
+#define UP_DOWN_INTERPOLATE             timeline_animation_interpolate_moook_soft
+#define UP_DOWN_INTERPOLATE_SECOND_HALF timeline_animation_interpolate_moook_second_half
+#endif
+
 // Setup and Teardown
 ////////////////////////////////////
 
@@ -266,8 +277,7 @@ static void prv_create_list_view_and_render(ListViewConfig *config) {
     }
     timeline_layer_move_data(&timeline_layer, 1);
     Animation *animation = timeline_layer_create_up_down_animation(
-        &timeline_layer, TIMELINE_UP_DOWN_ANIMATION_DURATION_MS,
-        timeline_animation_interpolate_moook_soft);
+        &timeline_layer, UP_DOWN_DURATION_MS, UP_DOWN_INTERPOLATE);
     if (i == config->num_scrolls - 1 && config->scroll_progress) {
       // Stop the last scroll where it is
       animation_schedule(animation);
@@ -287,8 +297,7 @@ static void prv_create_list_view_and_render(ListViewConfig *config) {
     }
     timeline_layer_move_data(&timeline_layer, -1);
     fake_animation_complete(timeline_layer_create_up_down_animation(
-        &timeline_layer, TIMELINE_UP_DOWN_ANIMATION_DURATION_MS,
-        timeline_animation_interpolate_moook_soft));
+        &timeline_layer, UP_DOWN_DURATION_MS, UP_DOWN_INTERPOLATE));
   }
 
   if (config->day_separator) {
@@ -309,8 +318,7 @@ static void prv_create_list_view_and_render(ListViewConfig *config) {
       fake_animation_complete(timeline_layer_create_day_sep_hide(&timeline_layer));
       timeline_layer_reset(&timeline_layer);
       fake_animation_complete(timeline_layer_create_up_down_animation(
-          &timeline_layer, TIMELINE_UP_DOWN_ANIMATION_DURATION_MS / 2,
-          timeline_animation_interpolate_moook_second_half));
+          &timeline_layer, UP_DOWN_DURATION_MS / 2, UP_DOWN_INTERPOLATE_SECOND_HALF));
     }
   }
 
@@ -831,3 +839,45 @@ void test_timeline_list_view__content_sizes_compact_description_from_after(void)
   }
   screen_grid_check(&grid, TEST_PBI_FILE);
 }
+
+#if PBL_ROUND
+//! Where a move on \a interpolate, \a num_frames long, has taken something from 0 to \a to at its
+//! frame \a frame
+static int64_t prv_move_frame(InterpolateInt64Function interpolate, int num_frames, int frame,
+                              int64_t to) {
+  return interpolate((frame * ANIMATION_NORMALIZED_MAX) / num_frames, 0, to);
+}
+
+void test_timeline_list_view__round_list_moves_travel_longer(void) {
+  // The round list's moves ease in and land as the timeline's others do, frame for frame, and
+  // travel two more frames between, so the pins they take off screen are seen leaving
+  const int timeline_frames =
+      TIMELINE_UP_DOWN_ANIMATION_DURATION_MS / ANIMATION_TARGET_FRAME_INTERVAL_MS;
+  const int list_frames =
+      TIMELINE_ROUND_LIST_UP_DOWN_ANIMATION_DURATION_MS / ANIMATION_TARGET_FRAME_INTERVAL_MS;
+  cl_assert_equal_i(list_frames, timeline_frames + 2);
+  const int64_t to = 200;
+  for (int frame = 0; frame < 3; frame++) {
+    cl_assert_equal_i(
+        prv_move_frame(timeline_animation_interpolate_round_list_moook_soft, list_frames, frame,
+                       to),
+        prv_move_frame(timeline_animation_interpolate_moook_soft, timeline_frames, frame, to));
+  }
+  for (int frame = 1; frame <= 4; frame++) {
+    cl_assert_equal_i(prv_move_frame(timeline_animation_interpolate_round_list_moook_soft,
+                                     list_frames, list_frames - frame, to),
+                      prv_move_frame(timeline_animation_interpolate_moook_soft, timeline_frames,
+                                     timeline_frames - frame, to));
+  }
+  cl_assert_equal_i(
+      timeline_animation_interpolate_round_list_moook_soft(ANIMATION_NORMALIZED_MAX, 0, to), to);
+  // Each travel frame goes a shorter way
+  const int64_t timeline_step =
+      prv_move_frame(timeline_animation_interpolate_moook_soft, timeline_frames, 4, to) -
+      prv_move_frame(timeline_animation_interpolate_moook_soft, timeline_frames, 3, to);
+  const int64_t list_step =
+      prv_move_frame(timeline_animation_interpolate_round_list_moook_soft, list_frames, 4, to) -
+      prv_move_frame(timeline_animation_interpolate_round_list_moook_soft, list_frames, 3, to);
+  cl_assert((list_step > 0) && (list_step < timeline_step));
+}
+#endif
