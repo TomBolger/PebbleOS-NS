@@ -49,6 +49,7 @@
 #include <popups/notifications/notification_window.h>
 #include <process_state/app_state/app_state.h>
 #ifdef CONFIG_PEBBLE_KEYBOARD
+#include <applib/touch_service.h>
 #include <pbl_keyboard.h>
 #endif
 
@@ -71,6 +72,14 @@ typedef struct {
   TimelineItem *item; //!< A copy, for the notification's window may be reloaded while typing
   char *text;         //!< The reply, kept until the action is done
 } KeyboardResponseData;
+
+//! The full-screen window the reply is typed in. It goes with its unload, which may come after
+//! the reply is sent and its data gone.
+typedef struct {
+  Window window;
+  KeyboardLayer *keyboard;
+  KeyboardResponseData *data; //!< Until the text is sent
+} KeyboardReplyWindow;
 #endif
 
 typedef struct ActionResultData {
@@ -939,15 +948,23 @@ static void prv_start_voice_reply(ActionMenu *action_menu, const ActionMenuItem 
 #endif
 
 #ifdef CONFIG_PEBBLE_KEYBOARD
-// The text is sent as a canned or dictated reply is. The keyboard closes after this returns, so
-// the progress and the result are shown over it.
+static void prv_keyboard_cancel(KeyboardResponseData *data) {
+  prv_unwatch_reply_menu(data->action_menu);
+  prv_unfreeze_reply_menu(data->action_menu);
+  prv_cleanup_keyboard_data(data);
+}
+
+// The text is sent as a canned or dictated reply is, and the window closes over the progress and
+// the result
 static bool prv_keyboard_submit(const char *text, void *context) {
-  KeyboardResponseData *data = context;
+  KeyboardReplyWindow *reply_window = context;
+  KeyboardResponseData *data = reply_window->data;
   data->text = applib_malloc(strlen(text) + 1);
   if (!data->text) {
     return false;
   }
   strcpy(data->text, text);
+  reply_window->data = nullptr;
   prv_unwatch_reply_menu(data->action_menu);
 
   ActionMenuItem item = {
@@ -964,14 +981,82 @@ static bool prv_keyboard_submit(const char *text, void *context) {
     prv_unfreeze_reply_menu(data->action_menu);
     prv_cleanup_keyboard_data(data);
   }
+  // Animated only when it is what the person is looking at. Its unload may run now.
+  Window *window = &reply_window->window;
+  window_stack_remove(window, window_stack_get_top_window(window->parent_window_stack) == window);
   return true;
 }
 
-static void prv_keyboard_cancel(void *context) {
-  KeyboardResponseData *data = context;
-  prv_unwatch_reply_menu(data->action_menu);
-  prv_unfreeze_reply_menu(data->action_menu);
-  prv_cleanup_keyboard_data(data);
+// The keyboard takes every touch while its window is on screen, and none once the text is sent
+static void prv_keyboard_touch(const TouchEvent *event, void *context) {
+  KeyboardReplyWindow *reply_window = context;
+  if (reply_window->data) {
+    keyboard_layer_handle_touch(reply_window->keyboard, event);
+  }
+}
+
+static void prv_keyboard_window_appear(Window *window) {
+  touch_service_subscribe(prv_keyboard_touch, window_get_user_data(window));
+}
+
+static void prv_keyboard_window_disappear(Window *window) {
+  KeyboardReplyWindow *reply_window = window_get_user_data(window);
+  keyboard_layer_cancel_touch(reply_window->keyboard);
+  touch_service_unsubscribe();
+}
+
+// Up and Down move the cursor; Back closes the window
+static void prv_keyboard_click_config(void *context) {
+  keyboard_layer_click_config(context);
+}
+
+// Back, or the window removed from under the keyboard, cancels a reply that was not sent
+static void prv_keyboard_window_unload(Window *window) {
+  KeyboardReplyWindow *reply_window = window_get_user_data(window);
+  keyboard_layer_destroy(reply_window->keyboard);
+  if (reply_window->data) {
+    prv_keyboard_cancel(reply_window->data);
+  }
+  applib_free(reply_window);
+}
+
+//! A full-screen window with the keyboard, the title above it, over the notification as the voice
+//! window is: modal on KernelMain, on the app's stack in the Notifications app
+static bool prv_push_keyboard_window(KeyboardResponseData *data) {
+  KeyboardReplyWindow *reply_window = applib_zalloc(sizeof(KeyboardReplyWindow));
+  if (!reply_window) {
+    return false;
+  }
+  Window *window = &reply_window->window;
+  window_init(window, WINDOW_NAME("Keyboard Reply"));
+  const KeyboardConfig config = {
+    /// Title above the reply typed on the touch keyboard
+    .title = pbl_i18n_get("Reply", reply_window),
+    .on_submit = prv_keyboard_submit,
+    .context = reply_window,
+  };
+  // The keyboard keeps a copy of the title
+  reply_window->keyboard =
+      keyboard_layer_create(window->layer.bounds, KeyboardLayerStyleFull, &config);
+  pbl_i18n_free_all(reply_window);
+  if (!reply_window->keyboard) {
+    applib_free(reply_window);
+    return false;
+  }
+  reply_window->data = data;
+  layer_add_child(&window->layer, keyboard_layer_get_layer(reply_window->keyboard));
+  window_set_user_data(window, reply_window);
+  // The touch bridge would turn the taps on the keys into button presses
+  window_set_touch_bridge_disabled(window, true);
+  window_set_click_config_provider_with_context(window, prv_keyboard_click_config,
+                                                reply_window->keyboard);
+  window_set_window_handlers(window, &(WindowHandlers){
+                                       .appear = prv_keyboard_window_appear,
+                                       .disappear = prv_keyboard_window_disappear,
+                                       .unload = prv_keyboard_window_unload,
+                                     });
+  window_stack_push(window_manager_get_window_stack(ModalPriorityVoice), window, true);
+  return true;
 }
 
 PBL_T_STATIC void prv_start_keyboard_reply(ActionMenu *action_menu, const ActionMenuItem *item,
@@ -991,17 +1076,7 @@ PBL_T_STATIC void prv_start_keyboard_reply(ActionMenu *action_menu, const Action
   PBL_ASSERTN(data->item);
   prv_watch_reply_menu(timeline_action_menu, &data->action_menu);
 
-  const KeyboardConfig config = {
-    /// Title above the reply typed on the touch keyboard
-    .title = pbl_i18n_get("Reply", data),
-    .on_submit = prv_keyboard_submit,
-    .on_cancel = prv_keyboard_cancel,
-    .context = data,
-  };
-  // The keyboard keeps a copy of the title
-  const bool pushed = (keyboard_window_push(&config) != nullptr);
-  pbl_i18n_free_all(data);
-  if (!pushed) {
+  if (!prv_push_keyboard_window(data)) {
     prv_keyboard_cancel(data);
   }
 }
