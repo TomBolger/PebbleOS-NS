@@ -840,7 +840,6 @@ void test_timeline_list_view__content_sizes_compact_description_from_after(void)
   screen_grid_check(&grid, TEST_PBI_FILE);
 }
 
-#if PBL_ROUND
 //! Where a move on \a interpolate, \a num_frames long, has taken something from 0 to \a to at its
 //! frame \a frame
 static int64_t prv_move_frame(InterpolateInt64Function interpolate, int num_frames, int frame,
@@ -880,4 +879,3 @@ void test_timeline_list_view__round_list_moves_travel_longer(void) {
       prv_move_frame(timeline_animation_interpolate_round_list_moook_soft, list_frames, 3, to);
   cl_assert((list_step > 0) && (list_step < timeline_step));
 }
-#endif
