@@ -33,7 +33,8 @@
 #include <syscall/syscall.h>
 
 // The SDK's signatures take a GRect by value and return it; applib has variants that match them
-#define layer_get_bounds(layer) layer_get_bounds_by_value(layer)
+#define layer_get_bounds(layer)         layer_get_bounds_by_value(layer)
+#define layer_set_bounds(layer, bounds) layer_set_bounds_by_value((layer), (bounds))
 // Measured in the task's own context: applib's app_ variant takes the app's, also on KernelMain
 #define graphics_text_layout_get_content_size(text, font, box, overflow, align)                  \
   graphics_text_layout_get_max_used_size(graphics_context_get_current_context(), (text), (font), \
