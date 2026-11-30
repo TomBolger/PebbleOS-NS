@@ -78,6 +78,10 @@ bool menu_round_list_fits(int16_t frame_h, int16_t content_h, int16_t top_space,
   return (top_space + content_h + bottom_space) <= frame_h;
 }
 
+bool menu_round_list_wraps(int16_t frame_h, int16_t content_h) {
+  return content_h > frame_h;
+}
+
 int16_t menu_round_rest_offset(int16_t frame_h, int16_t content_h, int16_t span_y, int16_t span_h,
                                int16_t top_space, int16_t bottom_space) {
   // The content may have been measured before the selected row took its height

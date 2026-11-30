@@ -62,6 +62,11 @@ int16_t menu_round_row_height(int16_t frame_h, int16_t focused_h, int16_t unfocu
 bool menu_round_list_fits(int16_t frame_h, int16_t content_h, int16_t top_space,
                           int16_t bottom_space);
 
+//! Whether a round list, \a content_h tall in a frame \a frame_h tall, goes round past its ends
+//! with wrap around on, see list_wrap.h: only when it is longer than the frame. One no longer
+//! bounces its highlight to the other end instead, its rows gliding with it to where they rest.
+bool menu_round_list_wraps(int16_t frame_h, int16_t content_h);
+
 //! Where a round centre-focused list rests, as the content offset, with the row at \a span_y,
 //! \a span_h tall, selected: centred, but stopping \a top_space above the content's top and
 //! \a bottom_space below its bottom, the content being \a content_h tall in a frame \a frame_h

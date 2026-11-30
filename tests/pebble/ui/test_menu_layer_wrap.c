@@ -1,6 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 Core Devices LLC */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <pbl/util/math.h>
+
 #include <applib/graphics/graphics.h>
 #include <applib/ui/click.h>
 #include <applib/ui/list_wrap.h>
@@ -155,23 +157,25 @@ static int16_t prv_rest_offset(uint16_t row) {
   return prv_offset();
 }
 
-//! Whether a list of \a num_rows rests in one place whatever is selected
-static bool prv_list_stays_put(uint16_t num_rows) {
+//! Reloads the list with \a num_rows and gives whether it is longer than its frame
+static bool prv_list_is_longer(uint16_t num_rows) {
   s_num_rows = num_rows;
   menu_layer_reload_data(&s_menu_layer);
-  const int16_t first = prv_rest_offset(0);
-  for (uint16_t row = 1; row < num_rows; row++) {
-    if (prv_rest_offset(row) != first) {
-      return false;
-    }
-  }
-  return true;
+  return scroll_layer_get_content_size(&s_menu_layer.scroll_layer).h >
+         s_menu_layer.scroll_layer.layer.frame.size.h;
 }
 
-//! Wraps a list of \a num_rows past its last row and back, checking that it bounces if, and only
-//! if, it rests in one place
+//! Moves the wrap in progress \a progress of the way, as its animation does
+static void prv_wrap_progress(AnimationProgress progress) {
+  ListWrap *list_wrap = &s_menu_layer.wrap->list_wrap;
+  list_wrap->progress = progress;
+  list_wrap->update(list_wrap, list_wrap->context);
+}
+
+//! Wraps a list of \a num_rows past its last row and back, checking that it goes round if, and
+//! only if, it is longer than its frame, and bounces otherwise
 static void prv_check_wrap(uint16_t num_rows) {
-  const bool stays_put = prv_list_stays_put(num_rows);
+  const bool goes_round = prv_list_is_longer(num_rows);
   for (int down = 0; down < 2; down++) {
     const uint16_t from_row = down ? (num_rows - 1) : 0;
     const uint16_t to_row = down ? 0 : (num_rows - 1);
@@ -184,14 +188,30 @@ static void prv_check_wrap(uint16_t num_rows) {
     cl_assert_equal_i(menu_layer_get_selected_index(&s_menu_layer).row, to_row);
     cl_assert(s_menu_layer.wrap != nullptr);
     const ListWrapLaps laps = s_menu_layer.wrap->list_wrap.laps;
-    cl_assert_equal_b(list_wrap_bounces(laps), stays_put);
+    cl_assert_equal_b(list_wrap_bounces(laps), !goes_round);
     // Either way the list starts where it was, and the highlight on the row left
-    cl_assert_equal_i(prv_offset() + laps.from_shift + (stays_put ? 0 : laps.loop), from_offset);
+    cl_assert_equal_i(prv_offset() + laps.from_shift + (goes_round ? laps.loop : 0), from_offset);
     cl_assert_equal_i(prv_highlight_y(), from_highlight_y);
-    if (stays_put) {
-      // The rows stay put and the highlight goes straight to the row at the other end
-      cl_assert_equal_i(prv_offset(), from_offset);
-      cl_assert_equal_i(laps.from_shift, 0);
+    const int16_t to_offset = prv_offset();
+    const int16_t to_highlight_y = s_menu_layer.selection.y + to_offset;
+    if (!goes_round) {
+      // The highlight goes straight to the row at the other end, and the rows glide with it from
+      // where they were to where they rest with it, on the same curve: both set off on the same
+      // frame and never go back past where they started
+      for (AnimationProgress p = 0; p <= ANIMATION_NORMALIZED_MAX;
+           p += ANIMATION_NORMALIZED_MAX / 16) {
+        prv_wrap_progress(p);
+        const int16_t rows_y = prv_offset() + list_wrap_shift(&s_menu_layer.wrap->list_wrap);
+        const int16_t highlight_y = prv_highlight_y();
+        cl_assert((rows_y - from_offset) * (to_offset - from_offset) >= 0);
+        cl_assert((highlight_y - from_highlight_y) * (to_highlight_y - from_highlight_y) >= 0);
+        if (to_offset != from_offset) {
+          cl_assert_equal_b(rows_y != from_offset, highlight_y != from_highlight_y);
+        }
+      }
+      prv_wrap_progress(ANIMATION_NORMALIZED_MAX);
+      cl_assert_equal_i(prv_offset() + list_wrap_shift(&s_menu_layer.wrap->list_wrap), to_offset);
+      cl_assert_equal_i(prv_highlight_y(), to_highlight_y);
     }
     list_wrap_stop(&s_menu_layer.wrap->list_wrap);
     cl_assert(s_menu_layer.wrap == nullptr);
@@ -199,24 +219,25 @@ static void prv_check_wrap(uint16_t num_rows) {
   }
 }
 
-void test_menu_layer_wrap__bounces_exactly_when_the_list_rests_in_one_place(void) {
-  // Short lists rest in one place and bounce, longer ones scroll and go round
-  cl_assert(prv_list_stays_put(2));
-  cl_assert(!prv_list_stays_put(NUM_ROWS));
+void test_menu_layer_wrap__bounces_exactly_when_no_longer_than_the_frame(void) {
+  // Short lists bounce, longer ones go round
+  cl_assert(!prv_list_is_longer(2));
+  cl_assert(prv_list_is_longer(NUM_ROWS));
   for (uint16_t num_rows = 2; num_rows <= NUM_ROWS; num_rows++) {
     prv_check_wrap(num_rows);
   }
 }
 
-void test_menu_layer_wrap__the_longest_list_that_fits_bounces(void) {
-  // The longest list that rests in one place, filling the frame as far as it can, bounces; a row
-  // more and it scrolls, and goes round
+void test_menu_layer_wrap__the_longest_list_no_longer_than_the_frame_bounces(void) {
+  // The longest list no longer than the frame bounces, its rows gliding as it rests a little
+  // differently with each end selected; a row more and it goes round
   uint16_t longest = 2;
-  while (prv_list_stays_put(longest + 1)) {
+  while (!prv_list_is_longer(longest + 1)) {
     longest++;
   }
-  cl_assert(prv_list_stays_put(longest));
+  cl_assert(!prv_list_is_longer(longest));
   prv_check_wrap(longest);
-  cl_assert(!prv_list_stays_put(longest + 1));
+  cl_assert_equal_i(prv_rest_offset(0) == prv_rest_offset(longest - 1), false);
+  cl_assert(prv_list_is_longer(longest + 1));
   prv_check_wrap(longest + 1);
 }
