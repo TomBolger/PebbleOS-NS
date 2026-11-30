@@ -44,7 +44,7 @@ typedef struct HealthData {
 
   HealthWorkoutData workout; //!< The workout going on
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   HealthSpans walks[HEALTH_DATA_WALK_DAYS]; //!< Walks and runs of today and the days before it
   uint8_t walks_read;                       //!< Bit per day of those read
   time_t walks_midnight;                    //!< Today's midnight when they were read
