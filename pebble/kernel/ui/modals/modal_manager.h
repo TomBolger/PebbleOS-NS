@@ -127,6 +127,11 @@ WindowStack *modal_manager_get_window_stack(ModalPriority priority);
 //! @returns Pointer to a \ref Window
 Window *modal_manager_get_top_window(void);
 
+//! Returns the \ref Window of the current visible stack if the compositor does not transition to
+//! it, as it does to a discreet modal, otherwise NULL.
+//! @returns Pointer to a \ref Window
+Window *modal_manager_get_top_transition_window(void);
+
 //! Redraws the top window of every modal stack, e.g. after the system theme changed.
 void modal_manager_mark_dirty(void);
 
