@@ -10,10 +10,12 @@
 #include <pbl/services/imaging.h>
 #include <pbl/services/music.h>
 #include <pbl/services/music_endpoint.h>
+#include <pbl/services/notifications/alerts_preferences_private.h>
 #include <pbl/services/notifications/do_not_disturb.h>
 #include <pbl/services/stationary.h>
 #include <pbl/services/timeline/event.h>
 
+#include <apps/system/notifications_shade.h>
 #include <apps/system/timeline/timeline.h>
 #include <apps/system_app_ids.h>
 #include <kernel/events.h>
@@ -68,6 +70,28 @@ void shell_event_loop_init(void) {
   workout_service_init();
 }
 
+#ifdef CONFIG_NOTIFICATION_MIRROR
+static bool s_forget_folds_scheduled;
+
+static void prv_forget_emptied_folds(void *data) {
+  s_forget_folds_scheduled = false;
+  notification_shade_forget_emptied_folds();
+}
+
+//! Open Groups remembers closed sections and stacks until they hold no notification: look once a
+//! burst of removals is handled, whether or not the list is open.
+static void prv_forget_emptied_folds_later(const PebbleSysNotificationEvent *event) {
+  if ((event->type != NotificationRemoved) && (event->type != NotificationActedUpon)) {
+    return;
+  }
+  if (s_forget_folds_scheduled || !alerts_preferences_get_notification_open_groups()) {
+    return;
+  }
+  s_forget_folds_scheduled = true;
+  pbl_sys_work_call(prv_forget_emptied_folds, nullptr);
+}
+#endif
+
 void shell_event_loop_handle_event(PebbleEvent *e) {
   switch (e->type) {
     case PEBBLE_APP_FETCH_REQUEST_EVENT:
@@ -94,6 +118,9 @@ void shell_event_loop_handle_event(PebbleEvent *e) {
     case PEBBLE_SYS_NOTIFICATION_EVENT:
       // This handles incoming Notifications and actions on Notifications and Reminders
       notification_window_handle_notification(&e->sys_notification);
+#ifdef CONFIG_NOTIFICATION_MIRROR
+      prv_forget_emptied_folds_later(&e->sys_notification);
+#endif
       return;
 
     case PEBBLE_CALENDAR_EVENT:

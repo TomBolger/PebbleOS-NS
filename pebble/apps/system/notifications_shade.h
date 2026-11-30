@@ -124,5 +124,12 @@ uint16_t notification_shade_rows_folded_by(NotificationShade *shade, uint16_t ro
 //! notification, so they open again when they come back. Returns whether anything was forgotten.
 bool notification_shade_forget_emptied(NotificationShade *shade);
 
+//! Saves which sections and stacks are closed, as the preferences keep them.
+void notification_shade_save_folds(const NotificationShade *shade);
+
+//! Open Groups: forgets the closed sections and stacks that no stored notification is in any
+//! more. Run after notifications are removed while the list may not be open.
+void notification_shade_forget_emptied_folds(void);
+
 //! Untranslated name of a group, for i18n_get().
 const char *notification_shade_group_name(uint8_t group);
