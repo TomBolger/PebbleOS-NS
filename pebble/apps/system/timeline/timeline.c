@@ -1088,6 +1088,12 @@ static void prv_timeline_window_unload(Window *window) {
   prv_cleanup_timer(&data->day_separator_timer_id);
 }
 
+//! Whether the pins slide back from a card with the sidebar, text and icons, as the round list's
+//! belong to its arc, rather than bouncing in after it while the card's icon flies to the pin
+static bool prv_pins_return_with_sidebar(TimelineAppData *data) {
+  return PBL_IF_ROUND_ELSE(data->timeline_layer.compact, false);
+}
+
 static void prv_back_from_card_stopped(Animation *animation, bool finished, void *context) {
   TimelineAppData *data = context;
   if (!finished || !prv_set_state(data, TimelineAppStateStationary)) {
@@ -1098,6 +1104,10 @@ static void prv_back_from_card_stopped(Animation *animation, bool finished, void
 
   data->current_animation = nullptr;
   prv_update_timeline_layer(data);
+  if (prv_pins_return_with_sidebar(data)) {
+    // They came back with the sidebar and its bounce
+    return;
+  }
 
   Animation *layer_bounce =
       timeline_layer_create_bounce_back_animation(&data->timeline_layer, GPoint(1, 0));
@@ -1128,11 +1138,13 @@ Animation *timeline_animate_back_from_card(void) {
 
   animation_unschedule(data->current_animation);
 
-  timeline_layer_set_layouts_hidden(&data->timeline_layer, true);
+  if (!prv_pins_return_with_sidebar(data)) {
+    timeline_layer_set_layouts_hidden(&data->timeline_layer, true);
+  }
   window_set_background_color(&data->timeline_window, GColorWhite);
 
   TimelineLayout *pin_timeline_layout = timeline_layer_get_current_layout(&data->timeline_layer);
-  if (pin_timeline_layout) {
+  if (pin_timeline_layout && !prv_pins_return_with_sidebar(data)) {
     // animation the pin icon
     TimelineItemLayer *item_layer = &data->pin_window.item_detail_layer;
     timeline_layout_transition_card_to_pin(item_layer->timeline_layout, pin_timeline_layout);
