@@ -17,3 +17,8 @@ Window *health_hr_detail_card_create(HealthData *health_data, const HealthHrChar
 //! Destroys a health hr detail window
 //! @param window Window pointer to health hr detail window
 void health_hr_detail_card_destroy(Window *window);
+
+//! Creates a health hr detail window with today's heart rate and pushes it, to be destroyed as it
+//! is unloaded
+//! @param health_data pointer to the health data to be given to this card
+void health_hr_detail_card_push(HealthData *health_data);
