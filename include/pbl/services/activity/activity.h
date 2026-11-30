@@ -945,6 +945,62 @@ typedef struct {
  */
 bool activity_get_sleep_deep_spans(uint32_t history_len, ActivitySleepDeepSpans *history);
 
+/** @brief The day has movement totals. */
+#define ACTIVITY_PHONE_DAY_MOVEMENT (1 << 0)
+/** @brief The day has a night of sleep. */
+#define ACTIVITY_PHONE_DAY_SLEEP (1 << 1)
+/** @brief The movement was entered or edited on the phone. */
+#define ACTIVITY_PHONE_DAY_MANUAL_MOVEMENT (1 << 2)
+/** @brief The night was entered or edited on the phone, possibly to none. */
+#define ACTIVITY_PHONE_DAY_MANUAL_SLEEP (1 << 3)
+
+/** @brief A day of the health history the phone keeps. */
+typedef struct {
+  /** Days before today, below @ref ACTIVITY_HISTORY_DAYS. */
+  uint16_t days_ago;
+  /** ACTIVITY_PHONE_DAY_ flags. */
+  uint16_t flags;
+  /** Movement, in activity_get_metric() units. */
+  uint32_t steps;
+  uint32_t active_kcalories;
+  uint32_t resting_kcalories;
+  uint32_t distance_meters;
+  uint32_t active_seconds;
+  /** The night ending this day, in activity_get_metric() units. */
+  uint32_t sleep_seconds;
+  uint32_t deep_sleep_seconds;
+  /** UTC times the night's sleep began and ended. */
+  time_t sleep_start_utc;
+  time_t sleep_end_utc;
+  /** The night's deep sleep. */
+  ActivitySleepDeepSpans deep_spans;
+} ActivityPhoneDay;
+
+/**
+ * @brief Take a day of the phone's health history.
+ *
+ * A night or movement entered on the phone replaces what the watch measured, also later, and is
+ * kept over the phone's syncs of measured data. Other movement only raises the watch's totals,
+ * and another night only fills in one the watch has no sleep for, before today.
+ */
+void activity_set_phone_day(const ActivityPhoneDay *day);
+
+/**
+ * @brief Whether a day's night (@p sleep) or movement was entered on the phone.
+ *
+ * @param days_ago Days before today.
+ */
+bool activity_phone_day_is_manual(int days_ago, bool sleep);
+
+/**
+ * @brief Get last night, if it was entered on the phone.
+ *
+ * @param[out] start_utc UTC time its sleep began, 0 if it has none.
+ * @param[out] end_utc UTC time its sleep ended.
+ * @return true if last night was entered on the phone.
+ */
+bool activity_get_phone_last_night(time_t *start_utc, time_t *end_utc);
+
 /**
  * @brief Get historical minute data.
  *
