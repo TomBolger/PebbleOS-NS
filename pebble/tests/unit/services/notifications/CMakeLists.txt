@@ -7,6 +7,14 @@ pebble_unit_test(test_alerts_preferences
     pebble/src/services/notifications/alerts_preferences.c
 )
 
+pebble_unit_test(test_alerts_preferences_mirror
+  SOURCE test_alerts_preferences.c
+  MODULES settings
+  SOURCES
+    pebble/src/services/notifications/alerts_preferences.c
+  DEFINES CONFIG_NOTIFICATION_MIRROR=1
+)
+
 pebble_unit_test(test_notification_storage
   MODULES pfs timeline_item time rand
   SOURCES

@@ -62,6 +62,9 @@ PBL_TEST_SETUP(alerts_preferences) {
   alerts_preferences_set_notification_grouping(true);
   alerts_preferences_set_notification_grouping_range(NotificationGroupingRange_Never);
   alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  alerts_preferences_set_notification_open_groups(false);
+#endif
   prv_format();
 }
 
@@ -323,4 +326,70 @@ PBL_TEST(alerts_preferences, group_by_app_keeps_range) {
   alerts_preferences_set_notification_group_by(NotificationGroupBy_Sender);
   pbl_test_assert_eq(alerts_preferences_get_notification_grouping_range(),
                      NotificationGroupingRange_OneDay);
+}
+
+PBL_TEST(alerts_preferences, open_groups_defaults_to_off) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  alerts_preferences_init();
+  pbl_test_assert(!alerts_preferences_get_notification_open_groups());
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(),
+                     ALERTS_PREFERENCES_DEFAULT_COLLAPSED_SECTIONS);
+#endif
+}
+
+// Turned on, every section and stack starts open; off again, Silent starts closed again
+PBL_TEST(alerts_preferences, open_groups_set_starts_folds_over) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  alerts_preferences_init();
+  const uint32_t closed[ALERTS_PREFERENCES_CLOSED_STACKS_MAX] = {7, 9};
+  alerts_preferences_set_notification_closed_stacks(closed);
+  alerts_preferences_set_notification_open_groups(true);
+  pbl_test_assert(alerts_preferences_get_notification_open_groups());
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(), 0);
+  uint32_t stacks[ALERTS_PREFERENCES_CLOSED_STACKS_MAX];
+  alerts_preferences_get_notification_closed_stacks(stacks);
+  for (int i = 0; i < ALERTS_PREFERENCES_CLOSED_STACKS_MAX; i++) {
+    pbl_test_assert_eq(stacks[i], 0);
+  }
+
+  alerts_preferences_set_notification_closed_stacks(closed);
+  alerts_preferences_get_notification_closed_stacks(stacks);
+  pbl_test_assert_eq(stacks[0], 7);
+  pbl_test_assert_eq(stacks[1], 9);
+
+  alerts_preferences_set_notification_open_groups(false);
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(),
+                     ALERTS_PREFERENCES_DEFAULT_COLLAPSED_SECTIONS);
+  alerts_preferences_get_notification_closed_stacks(stacks);
+  pbl_test_assert_eq(stacks[0], 0);
+#endif
+}
+
+// Notifications don't outlive a reboot, so neither do the sections closed by hand
+PBL_TEST(alerts_preferences, open_groups_boot_forgets_closed_sections) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  alerts_preferences_init();
+  alerts_preferences_set_notification_open_groups(true);
+  alerts_preferences_set_notification_collapsed_sections(1 << 1);
+  alerts_preferences_init();
+  pbl_test_assert(alerts_preferences_get_notification_open_groups());
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(), 0);
+
+  // Every notification cleared (BlobDB clear): forgotten too
+  alerts_preferences_set_notification_collapsed_sections(1 << 1);
+  const uint32_t closed[ALERTS_PREFERENCES_CLOSED_STACKS_MAX] = {7};
+  alerts_preferences_set_notification_closed_stacks(closed);
+  alerts_preferences_forget_notification_folds();
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(), 0);
+  uint32_t stacks[ALERTS_PREFERENCES_CLOSED_STACKS_MAX];
+  alerts_preferences_get_notification_closed_stacks(stacks);
+  pbl_test_assert_eq(stacks[0], 0);
+
+  // Off, closed sections are kept as before
+  alerts_preferences_set_notification_open_groups(false);
+  alerts_preferences_set_notification_collapsed_sections(1 << 1);
+  alerts_preferences_forget_notification_folds();
+  alerts_preferences_init();
+  pbl_test_assert_eq(alerts_preferences_get_notification_collapsed_sections(), 1 << 1);
+#endif
 }

@@ -118,6 +118,46 @@ void notification_shade_init_with_prefs(NotificationShade *shade) {
   shade->group_by_app = group_by_app;
   shade->group_by_sender = group_by_sender;
   shade->grouping_cutoff = ((window > 0) && (now > window)) ? now - window : 0;
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  if (grouping && alerts_preferences_get_notification_open_groups()) {
+    shade->stacks_start_open = true;
+    alerts_preferences_get_notification_closed_stacks(shade->toggled_stacks);
+  }
+#endif
+}
+
+#ifdef CONFIG_NOTIFICATION_MIRROR
+_Static_assert(NOTIFICATION_SHADE_MAX_OPEN_STACKS == ALERTS_PREFERENCES_CLOSED_STACKS_MAX,
+               "Open Groups keeps the shade's toggled stacks");
+#endif
+
+void notification_shade_save_folds(const NotificationShade *shade) {
+  alerts_preferences_set_notification_collapsed_sections(shade->collapsed_groups);
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  if (shade->stacks_start_open) {
+    alerts_preferences_set_notification_closed_stacks(shade->toggled_stacks);
+  }
+#endif
+}
+
+void notification_shade_forget_emptied_folds(void) {
+#ifdef CONFIG_NOTIFICATION_MIRROR
+  NotificationShade shade;
+  notification_shade_init_with_prefs(&shade);
+  bool remembered = shade.sections && (shade.collapsed_groups != 0);
+  for (int i = 0; (i < NOTIFICATION_SHADE_MAX_OPEN_STACKS) && !remembered; i++) {
+    remembered = (shade.toggled_stacks[i] != 0);
+  }
+  if (shade.stacks_start_open && remembered) {
+    notification_shade_load_storage(&shade);
+    // Out of memory, the shade would miss notifications that still hold a group
+    const bool complete = (notification_shade_count(&shade) >= notification_storage_get_count());
+    if (complete && notification_shade_forget_emptied(&shade)) {
+      notification_shade_save_folds(&shade);
+    }
+  }
+  notification_shade_deinit(&shade);
+#endif
 }
 
 void notification_shade_load_storage(NotificationShade *shade) {
