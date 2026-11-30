@@ -205,6 +205,90 @@ PBL_TEST(notifications_shade, open_stacks_are_bounded) {
   pbl_test_assert_eq(open, NOTIFICATION_SHADE_MAX_OPEN_STACKS);
 }
 
+//! Open Groups: every stack starts open; one closed by hand stays closed, bounded as open ones are.
+PBL_TEST(notifications_shade, stacks_start_open) {
+  notification_shade_init(&s_shade, true, true, 0);
+  s_shade.stacks_start_open = true;
+  prv_add(1, 500, NotificationShadeGroupNotifications, 0xAA);
+  prv_add(2, 400, NotificationShadeGroupNotifications, 0xAA);
+  prv_add(3, 300, NotificationShadeGroupNotifications, 0xBB);
+  prv_add(4, 200, NotificationShadeGroupNotifications, 0xBB);
+  notification_shade_rebuild(&s_shade);
+
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 7);
+  prv_assert_row(1, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2, true);
+  prv_assert_item_row(2, 1, true);
+  prv_assert_item_row(3, 2, true);
+  prv_assert_row(4, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2, true);
+
+  // Closing one remembers it as toggled; the other stays open
+  pbl_test_assert_eq(notification_shade_rows_folded_by(&s_shade, 1), 2);
+  pbl_test_assert(notification_shade_toggle_row(&s_shade, 1));
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 5);
+  prv_assert_row(1, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2, false);
+  prv_assert_row(2, NotificationShadeRowStack, NotificationShadeGroupNotifications, 2, true);
+  pbl_test_assert_eq(s_shade.toggled_stacks[0], 0xAA);
+
+  // Opened again, it is no longer remembered
+  pbl_test_assert(notification_shade_toggle_row(&s_shade, 1));
+  pbl_test_assert_eq(s_shade.toggled_stacks[0], 0);
+  pbl_test_assert_eq(notification_shade_row_count(&s_shade), 7);
+}
+
+//! Open Groups forgets a closed section or stack only once it holds no notification.
+PBL_TEST(notifications_shade, forget_emptied) {
+  notification_shade_init(
+      &s_shade, true, true,
+      (1 << NotificationShadeGroupConversations) | (1 << NotificationShadeGroupSilent));
+  s_shade.stacks_start_open = true;
+  s_shade.toggled_stacks[0] = 0xAA;
+  s_shade.toggled_stacks[1] = 0xBB;
+  prv_add(1, 500, NotificationShadeGroupConversations, 0xAA);
+  prv_add(2, 400, NotificationShadeGroupConversations, 0xAA);
+  prv_add(3, 300, NotificationShadeGroupNotifications, 0xCC);
+  prv_add(4, 200, NotificationShadeGroupPromotions, 0);
+  notification_shade_rebuild(&s_shade);
+
+  // Conversations and the 0xAA stack still hold notifications; Silent holds Promotions; 0xBB
+  // holds none
+  pbl_test_assert(notification_shade_forget_emptied(&s_shade));
+  pbl_test_assert_eq(s_shade.collapsed_groups, (1 << NotificationShadeGroupConversations) |
+                                                   (1 << NotificationShadeGroupSilent));
+  pbl_test_assert_eq(s_shade.toggled_stacks[0], 0xAA);
+  pbl_test_assert_eq(s_shade.toggled_stacks[1], 0);
+  pbl_test_assert(!notification_shade_forget_emptied(&s_shade));
+
+  // One left: still remembered
+  const Uuid first = prv_id(1);
+  pbl_test_assert(notification_shade_remove(&s_shade, &first));
+  pbl_test_assert(!notification_shade_forget_emptied(&s_shade));
+
+  // The group goes away: forgotten, so a new one with the same key starts open
+  const Uuid second = prv_id(2);
+  const Uuid promotion = prv_id(4);
+  pbl_test_assert(notification_shade_remove(&s_shade, &second));
+  pbl_test_assert(notification_shade_remove(&s_shade, &promotion));
+  pbl_test_assert(notification_shade_forget_emptied(&s_shade));
+  pbl_test_assert_eq(s_shade.collapsed_groups, 0);
+  pbl_test_assert_eq(s_shade.toggled_stacks[0], 0);
+  prv_add(5, 600, NotificationShadeGroupConversations, 0xAA);
+  prv_add(6, 700, NotificationShadeGroupConversations, 0xAA);
+  notification_shade_rebuild(&s_shade);
+  prv_assert_row(0, NotificationShadeRowHeader, NotificationShadeGroupConversations, 2, true);
+  prv_assert_row(1, NotificationShadeRowStack, NotificationShadeGroupConversations, 2, true);
+}
+
+//! Without Open Groups nothing is forgotten: Silent closed stays closed, as on the phone.
+PBL_TEST(notifications_shade, forget_emptied_off) {
+  notification_shade_init(&s_shade, true, true, NOTIFICATION_SHADE_DEFAULT_COLLAPSED);
+  s_shade.toggled_stacks[0] = 0xAA;
+  prv_add(1, 500, NotificationShadeGroupNotifications, 0);
+  notification_shade_rebuild(&s_shade);
+  pbl_test_assert(!notification_shade_forget_emptied(&s_shade));
+  pbl_test_assert_eq(s_shade.collapsed_groups, NOTIFICATION_SHADE_DEFAULT_COLLAPSED);
+  pbl_test_assert_eq(s_shade.toggled_stacks[0], 0xAA);
+}
+
 PBL_TEST(notifications_shade, same_timestamp_keeps_arrival_order) {
   notification_shade_init(&s_shade, false, false, 0);
   prv_add(1, 100, NotificationShadeGroupNotifications, 0);
