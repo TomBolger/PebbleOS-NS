@@ -13,19 +13,22 @@
 
 #include <pbl/i18n/i18n.h>
 #include <pbl/services/activity/health_util.h>
+#include <pbl/services/clock.h>
 #include <pbl/services/time.h>
 #include <pbl/util/math.h>
 #include <pbl/util/size.h>
 #include <pbl/util/trig.h>
 
 #include <applib/fonts/codepoint.h>
+#include <applib/fonts/fonts.h>
 #include <applib/graphics/graphics_circle.h>
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Layout
 
+#if PBL_ROUND
 //! The ring of the Steps and Sleep cards, and the space inside it
 #define CARD_RING_OUTER     127
 #define CARD_RING_THICKNESS 14
@@ -54,6 +57,33 @@
 #define TODAY_PILL_Y   54
 #define TODAY_PILL_W   124
 #define TODAY_PILL_H   24
+#else
+//! On rect the rings run round the bezel, how far in their outsides and insides are from it
+#define CARD_RING_OUTER     3
+#define CARD_RING_THICKNESS 10
+#define CARD_INNER_RADIUS   (CARD_RING_OUTER + CARD_RING_THICKNESS)
+
+//! Rows of the Steps and Sleep cards, from the middle of the display, below the tab
+#define CARD_TITLE_Y        (-70)
+#define CARD_VALUE_Y        (-40)
+#define CARD_SUB_Y          (-14)
+#define CARD_PILL_Y         8
+#define CARD_PILL_W         128
+#define CARD_PILL_H         22
+
+#define TODAY_STEPS_RING_OUTER 3
+#define TODAY_SLEEP_RING_OUTER 13
+#define TODAY_RING_THICKNESS   8
+#define TODAY_INNER_RADIUS     (TODAY_SLEEP_RING_OUTER + TODAY_RING_THICKNESS)
+
+#define TODAY_DATE_Y   (-70)
+#define TODAY_STEPS_Y  (-38)
+#define TODAY_SLEEP_Y  (-4)
+#define TODAY_DETAIL_Y 24
+#define TODAY_PILL_Y   54
+#define TODAY_PILL_W   124
+#define TODAY_PILL_H   24
+#endif
 
 //! Space between the sleep's numbers and their units, and between a number and its word
 #define TODAY_SLEEP_GAP 2
@@ -72,12 +102,21 @@
 
 //! The bubbles below the numbers: the middle row of the three from the middle of the display, and
 //! each one's center from where they are centered on that row
+#if PBL_ROUND
 #define BUBBLES_Y 67
 static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
   {-48, -11},
   {0, 11},
   {48, -11},
 };
+#else
+#define BUBBLES_Y 50
+static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
+  {-52, -3},
+  {0, 3},
+  {52, -3},
+};
+#endif
 
 #define TYPICAL_COLOR GColorYellow
 
@@ -92,8 +131,8 @@ static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
 
 //! With no workout going on: the middle of the run shoe and of the line below it, from the middle
 //! of the display
-#define WORKOUT_SHOE_Y (-14)
-#define WORKOUT_LINE_Y 46
+#define WORKOUT_SHOE_Y PBL_IF_ROUND_ELSE(-14, -6)
+#define WORKOUT_LINE_Y PBL_IF_ROUND_ELSE(46, 52)
 
 //! Colors of the workout's measures, as the Workout app labels them
 #define WORKOUT_DISTANCE_COLOR GColorCyan
@@ -102,16 +141,17 @@ static const GPoint s_bubble_offsets[HEALTH_ORBIT_CARD_MAX_BUBBLES] = {
 #define WORKOUT_KCAL_COLOR     GColorOrange
 #define WORKOUT_PAUSED_COLOR   GColorChromeYellow
 
+//! The Heart card's colors: the stock heart rate card's reds
+#define HEART_COLOR       GColorFolly
+#define HEART_TRACK_COLOR GColorBulgarianRose
+#define HEART_LABEL_COLOR GColorMelon
+
 //! PebbleOS has no sleep goal, so the Sleep ring fills toward the typical sleep, or toward this
 //! much sleep until there is a typical night
 #define SLEEP_RING_FALLBACK_TARGET (8 * PBL_SEC_PER_HOUR)
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Shapes
-
-static GPoint prv_display_center(GSize display) {
-  return GPoint(display.w / 2, display.h / 2);
-}
 
 //! Fills a pill \a width wide and \a height tall centered on \a center, at least as wide as its
 //! text needs
@@ -180,6 +220,7 @@ static void prv_draw_bubbles(GContext *ctx, GSize display, const HealthOrbitCard
 
 //! A ring round the bezel, filling clockwise from below the sidebar toward \a full
 typedef struct OrbitRing {
+  //! Radius of its outside; on rect, how far in from the bezel its outside is
   int16_t outer_radius;
   int16_t thickness;
   GColor color;
@@ -257,6 +298,23 @@ static OrbitRing prv_workout_ring(const HealthWorkoutData *workout) {
   };
 }
 
+#ifdef CONFIG_HRM
+//! The Heart ring: the heart rate toward the most it can be, with a tick at the resting heart rate
+static OrbitRing prv_heart_ring(HealthData *health_data) {
+  const bool enabled = activity_prefs_heart_rate_is_enabled();
+  const int32_t bpm = health_data_hr_get_current_bpm(health_data);
+  return (OrbitRing){
+    .outer_radius = CARD_RING_OUTER,
+    .thickness = CARD_RING_THICKNESS,
+    .color = HEART_COLOR,
+    .track_color = HEART_TRACK_COLOR,
+    .value = enabled ? bpm : 0,
+    .full = PBL_MAX(activity_prefs_heart_get_max_hr(), bpm),
+    .typical = enabled ? (int32_t)health_data_hr_get_resting_bpm(health_data) : 0,
+  };
+}
+#endif
+
 //! The day a card shows: its own, or today, read into \a today
 static const HealthDayData *prv_get_day(const HealthOrbitCard *card, HealthData *health_data,
                                         HealthDayData *today) {
@@ -282,6 +340,13 @@ static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, H
     case HealthOrbitSectionWorkout:
       rings_out[0] = prv_workout_ring(health_data_workout_get(health_data));
       return 1;
+    case HealthOrbitSectionHeart:
+#ifdef CONFIG_HRM
+      rings_out[0] = prv_heart_ring(health_data);
+      return 1;
+#else
+      break;
+#endif
     case HealthOrbitSectionToday:
       rings_out[0] = prv_steps_ring(day, TODAY_STEPS_RING_OUTER, TODAY_RING_THICKNESS);
       rings_out[1] = prv_sleep_ring(day, TODAY_SLEEP_RING_OUTER, TODAY_RING_THICKNESS,
@@ -293,20 +358,90 @@ static int prv_get_rings(const HealthOrbitCard *card, HealthData *health_data, H
   return 0;
 }
 
-static void prv_fill_band(GContext *ctx, GPoint center, const OrbitRing *ring, int32_t from,
-                          int32_t to) {
-  graphics_fill_radial_capped_internal(ctx, center, ring->outer_radius - ring->thickness,
-                                       ring->outer_radius, from, to);
+#if PBL_ROUND
+static GPoint prv_display_center(GSize display) {
+  return GPoint(display.w / 2, display.h / 2);
 }
+
+static void prv_fill_band(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
+                          int32_t to) {
+  graphics_fill_radial_capped_internal(ctx, prv_display_center(display),
+                                       ring->outer_radius - ring->thickness, ring->outer_radius,
+                                       from, to);
+}
+
+//! Fills the band from \a from to \a to square across it
+static void prv_fill_band_square(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
+                                 int32_t to) {
+  graphics_fill_radial_internal(ctx, prv_display_center(display),
+                                ring->outer_radius - ring->thickness, ring->outer_radius, from, to);
+}
+
+//! Draws a tick across the band at \a angle
+static void prv_draw_tick(GContext *ctx, GSize display, const OrbitRing *ring, int32_t angle) {
+  const GPoint center = prv_display_center(display);
+  const int32_t outer = ring->outer_radius + 1;
+  const int32_t inner = ring->outer_radius - ring->thickness - 1;
+  const int32_t sin = sin_lookup(angle);
+  const int32_t cos = cos_lookup(angle);
+  graphics_draw_line(
+      ctx, GPoint(center.x + outer * sin / TRIG_MAX_RATIO, center.y - outer * cos / TRIG_MAX_RATIO),
+      GPoint(center.x + inner * sin / TRIG_MAX_RATIO, center.y - inner * cos / TRIG_MAX_RATIO));
+}
+#else
+//! Fills the band from \a from to \a to along it, square across it
+static void prv_fill_band_square(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
+                                 int32_t to) {
+  HealthRectRingPiece pieces[HEALTH_RECT_RING_MAX_PIECES];
+  const int num_pieces =
+      health_orbit_rect_ring_pieces(display, ring->outer_radius, ring->thickness, from, to, pieces);
+  for (int i = 0; i < num_pieces; i++) {
+    const HealthRectRingPiece *piece = &pieces[i];
+    if (piece->corner) {
+      graphics_fill_radial_internal(ctx, piece->center, piece->inner_radius, piece->outer_radius,
+                                    piece->angle_from, piece->angle_to);
+    } else {
+      graphics_fill_rect(ctx, &piece->box);
+    }
+  }
+}
+
+//! A round end of the band at \a at, a disc as wide as the band
+static void prv_fill_cap(GContext *ctx, GSize display, const OrbitRing *ring, int32_t at) {
+  const GPointPrecise center =
+      health_orbit_rect_ring_point(display, ring->outer_radius, ring->thickness, at, nullptr);
+  const Fixed_S16_3 radius = {.raw_value = 4 * ring->thickness};
+  graphics_fill_radial_precise_internal(ctx, center, (Fixed_S16_3){}, radius, 0, TRIG_MAX_ANGLE);
+}
+
+static void prv_fill_band(GContext *ctx, GSize display, const OrbitRing *ring, int32_t from,
+                          int32_t to) {
+  prv_fill_band_square(ctx, display, ring, from, to);
+  prv_fill_cap(ctx, display, ring, from);
+  prv_fill_cap(ctx, display, ring, to);
+}
+
+//! Draws a tick across the band at \a at
+static void prv_draw_tick(GContext *ctx, GSize display, const OrbitRing *ring, int32_t at) {
+  int32_t angle;
+  const GPointPrecise point =
+      health_orbit_rect_ring_point(display, ring->outer_radius, ring->thickness, at, &angle);
+  // Out from the middle of the band and in, half the band and a pixel each way
+  const int32_t reach8 = 4 * ring->thickness + 8;
+  const int32_t dx8 = -(reach8 * cos_lookup(angle)) / TRIG_MAX_RATIO;
+  const int32_t dy8 = -(reach8 * sin_lookup(angle)) / TRIG_MAX_RATIO;
+  graphics_draw_line(ctx, GPoint((point.x.raw_value + dx8) / 8, (point.y.raw_value + dy8) / 8),
+                     GPoint((point.x.raw_value - dx8) / 8, (point.y.raw_value - dy8) / 8));
+}
+#endif
 
 //! Shades the stretches of the value along the fill, as far as it has swept from \a start: square
 //! across the band, round where the fill's own ends are
-static void prv_fill_spans(GContext *ctx, GPoint center, const OrbitRing *ring, int32_t start,
+static void prv_fill_spans(GContext *ctx, GSize display, const OrbitRing *ring, int32_t start,
                            int32_t end, int32_t sweep) {
   if (!ring->spans) {
     return;
   }
-  const uint16_t inner = ring->outer_radius - ring->thickness;
   graphics_context_set_fill_color(ctx, ring->span_color);
   for (int i = 0; i < ring->spans->count; i++) {
     const HealthSpan *span = &ring->spans->spans[i];
@@ -316,13 +451,13 @@ static void prv_fill_spans(GContext *ctx, GPoint center, const OrbitRing *ring, 
                                 span->to * ring->span_unit, &from, &to)) {
       continue;
     }
-    graphics_fill_radial_internal(ctx, center, inner, ring->outer_radius, start + from, start + to);
+    prv_fill_band_square(ctx, display, ring, start + from, start + to);
     // An end of the fill is the stretch's: its round cap, a disc at that end, in its color
     if (from == 0) {
-      prv_fill_band(ctx, center, ring, start, start);
+      prv_fill_band(ctx, display, ring, start, start);
     }
     if (to == sweep) {
-      prv_fill_band(ctx, center, ring, start + sweep, start + sweep);
+      prv_fill_band(ctx, display, ring, start + sweep, start + sweep);
     }
   }
 }
@@ -337,33 +472,24 @@ static void prv_draw_ring(GContext *ctx, GSize display, const OrbitRing *ring, u
   int32_t start;
   int32_t end;
   health_orbit_ring_angles(display, ring->outer_radius, ring->thickness, &start, &end);
-  const GPoint center = prv_display_center(display);
   // The track never runs past the end of the ring
   const int32_t track = tracks ? PBL_MIN(prv_sweep(track_state, end - start), end - start) : 0;
   if (track > 0) {
     graphics_context_set_fill_color(ctx, ring->track_color);
-    prv_fill_band(ctx, center, ring, start, start + track);
+    prv_fill_band(ctx, display, ring, start, start + track);
   }
   const int32_t sweep =
       prv_sweep(sweep_state, health_orbit_ring_sweep(start, end, ring->value, ring->full));
   if (sweep > 0) {
     graphics_context_set_fill_color(ctx, ring->color);
-    prv_fill_band(ctx, center, ring, start, start + sweep);
-    prv_fill_spans(ctx, center, ring, start, end, sweep);
+    prv_fill_band(ctx, display, ring, start, start + sweep);
+    prv_fill_spans(ctx, display, ring, start, end, sweep);
   }
   const int32_t typical = health_orbit_ring_sweep(start, end, ring->typical, ring->full);
   if (ring->typical > 0 && track > 0 && typical <= track) {
-    const int32_t angle = start + typical;
-    const int32_t outer = ring->outer_radius + 1;
-    const int32_t inner = ring->outer_radius - ring->thickness - 1;
-    const int32_t sin = sin_lookup(angle);
-    const int32_t cos = cos_lookup(angle);
     graphics_context_set_stroke_color(ctx, TYPICAL_COLOR);
     graphics_context_set_stroke_width(ctx, TICK_WIDTH);
-    graphics_draw_line(
-        ctx,
-        GPoint(center.x + outer * sin / TRIG_MAX_RATIO, center.y - outer * cos / TRIG_MAX_RATIO),
-        GPoint(center.x + inner * sin / TRIG_MAX_RATIO, center.y - inner * cos / TRIG_MAX_RATIO));
+    prv_draw_tick(ctx, display, ring, start + typical);
     graphics_context_set_stroke_width(ctx, 1);
   }
 }
@@ -912,6 +1038,103 @@ static void prv_draw_workout(GContext *ctx, GSize display, const HealthOrbitCard
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
+// Heart
+
+#ifdef CONFIG_HRM
+//! Draws a heart rate in large numbers, as "72 bpm", or a dash with none
+static void prv_draw_bpm(GContext *ctx, int32_t bpm, int16_t center_x, int16_t y,
+                         void *i18n_owner) {
+  if (bpm <= 0) {
+    health_orbit_draw_text(ctx, EM_DASH, &health_orbit_font_gothic_24_bold, HEART_COLOR, center_x,
+                           y);
+    return;
+  }
+  char text[12];
+  snprintf(text, sizeof(text), "%" PRId32, bpm);
+  const HealthOrbitRun runs[] = {
+    {text, &health_orbit_font_leco_38_bold, HEART_COLOR},
+    /// Unit of a heart rate in large numbers, beats a minute
+    {pbl_i18n_get("bpm", i18n_owner), &health_orbit_font_gothic_24_bold, HEART_COLOR},
+  };
+  health_orbit_draw_runs(ctx, runs, PBL_ARRAY_SIZE(runs), 3, center_x, y);
+}
+
+//! The heart rate as last read and when, the resting heart rate, and the minutes of the day in each
+//! heart rate zone; with heart rate monitoring off, how to turn it on, as the stock card has it
+static void prv_draw_heart(GContext *ctx, GSize display, const HealthOrbitCard *card,
+                           HealthData *health_data, void *i18n_owner) {
+  const int16_t middle = display.h / 2;
+  const int16_t dy = card->offset_y;
+  const int16_t x = health_orbit_middle_x(display, CARD_INNER_RADIUS, middle);
+  const bool enabled = activity_prefs_heart_rate_is_enabled();
+  const int32_t bpm = enabled ? health_data_hr_get_current_bpm(health_data) : 0;
+
+  /// The title of the Heart card of the Health app
+  health_orbit_draw_text(ctx, pbl_i18n_get("HEART RATE", i18n_owner),
+                         &health_orbit_font_gothic_14_bold, HEART_LABEL_COLOR, x,
+                         middle + CARD_TITLE_Y + dy);
+  prv_draw_bpm(ctx, bpm, x, middle + CARD_VALUE_Y + dy, i18n_owner);
+
+  if (!enabled) {
+    /// HRM disabled
+    const char *text = pbl_i18n_get("Enable heart rate monitoring in the mobile app", i18n_owner);
+    const GRangeHorizontal range =
+        health_orbit_text_range(display, CARD_INNER_RADIUS, middle, middle);
+    const GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    graphics_context_set_text_color(ctx, GColorLightGray);
+    graphics_draw_text(ctx, text, font,
+                       GRect(range.origin_x, middle + CARD_SUB_Y - 12 + dy, range.size_w, 48),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, nullptr);
+    return;
+  }
+
+  const time_t last_updated = health_data_hr_get_last_updated_timestamp(health_data);
+  if (bpm > 0 && last_updated > 0) {
+    char when[32];
+    clock_get_until_time_without_fulltime(when, sizeof(when), last_updated, PBL_HOUR_PER_DAY);
+    health_orbit_draw_text(ctx, when, &health_orbit_font_gothic_18_bold, GColorLightGray, x,
+                           middle + CARD_SUB_Y + dy);
+  }
+
+  const int32_t resting = health_data_hr_get_resting_bpm(health_data);
+  char resting_text[12];
+  snprintf(resting_text, sizeof(resting_text), "%" PRId32, resting);
+  const HealthOrbitRun pill_runs[] = {
+    /// Before the resting heart rate on the Heart card
+    {pbl_i18n_get("RESTING", i18n_owner), &health_orbit_font_gothic_14_bold, HEART_LABEL_COLOR},
+    {(resting > 0) ? resting_text : EM_DASH, &health_orbit_font_gothic_14_bold, GColorWhite},
+    {pbl_i18n_get("bpm", i18n_owner), &health_orbit_font_gothic_14, GColorLightGray},
+  };
+  prv_draw_pill(ctx, GPoint(x, middle + CARD_PILL_Y + dy), CARD_PILL_W, CARD_PILL_H,
+                HEART_TRACK_COLOR, pill_runs, (resting > 0) ? 3 : 2, 4);
+
+  const int32_t minutes[] = {
+    health_data_hr_get_zone1_minutes(health_data),
+    health_data_hr_get_zone2_minutes(health_data),
+    health_data_hr_get_zone3_minutes(health_data),
+  };
+  char values[PBL_ARRAY_SIZE(minutes)][12];
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(minutes); i++) {
+    if (minutes[i] > 0) {
+      health_orbit_format_short_duration(values[i], sizeof(values[i]), minutes[i] * PBL_SEC_PER_MIN,
+                                         i18n_owner);
+    } else {
+      strncpy(values[i], EN_DASH, sizeof(values[i]));
+    }
+  }
+  const OrbitBubble bubbles[] = {
+    /// Below the minutes in the first heart rate zone, fat burn, in a bubble of the Health app
+    {GColorBulgarianRose, values[0], pbl_i18n_get("zone 1", i18n_owner), HEART_LABEL_COLOR},
+    /// Below the minutes in the second heart rate zone, endurance
+    {GColorDarkCandyAppleRed, values[1], pbl_i18n_get("zone 2", i18n_owner), HEART_LABEL_COLOR},
+    /// Below the minutes in the third heart rate zone, performance
+    {GColorRed, values[2], pbl_i18n_get("zone 3", i18n_owner), GColorWhite},
+  };
+  prv_draw_bubbles(ctx, display, card, bubbles, PBL_ARRAY_SIZE(bubbles));
+}
+#endif
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
 // API Functions
 
 GColor health_orbit_section_color(HealthOrbitSection section) {
@@ -922,6 +1145,8 @@ GColor health_orbit_section_color(HealthOrbitSection section) {
       return GColorCobaltBlue;
     case HealthOrbitSectionWorkout:
       return GColorChromeYellow;
+    case HealthOrbitSectionHeart:
+      return GColorRed;
     case HealthOrbitSectionToday:
     case HealthOrbitSectionCount:
       break;
@@ -989,6 +1214,11 @@ void health_orbit_card_draw_content(GContext *ctx, const HealthOrbitCard *card,
       break;
     case HealthOrbitSectionToday:
       prv_draw_today(ctx, display, card, health_data, i18n_owner);
+      break;
+    case HealthOrbitSectionHeart:
+#ifdef CONFIG_HRM
+      prv_draw_heart(ctx, display, card, health_data, i18n_owner);
+#endif
       break;
     case HealthOrbitSectionCount:
       break;

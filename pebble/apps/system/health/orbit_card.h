@@ -13,12 +13,14 @@
 #include <applib/graphics/graphics.h>
 
 //! The sections, in their order round the orbit from the top when the app is opened from the
-//! launcher: Workout above Today, where the app opens
+//! launcher: Workout above Today, where the app opens; Heart, with a heart rate monitor, below
+//! Sleep
 typedef enum HealthOrbitSection {
   HealthOrbitSectionWorkout,
   HealthOrbitSectionToday,
   HealthOrbitSectionSteps,
   HealthOrbitSectionSleep,
+  HealthOrbitSectionHeart,
   HealthOrbitSectionCount,
 } HealthOrbitSection;
 
