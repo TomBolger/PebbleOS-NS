@@ -20,6 +20,10 @@ typedef struct {
   BasicHealthStats daily;
 } WeeklyStats;
 
+//! The Health app of the cards chosen on the orbit, round and on colour rect displays, for which
+//! the health data also finds when the walks and the deep sleep were; the stock cards elsewhere
+#define HEALTH_ORBIT_VIEW (PBL_ROUND || PBL_COLOR)
+
 typedef struct HealthData HealthData;
 
 //! Days the health data has the history of, today and the days before it: all the watch keeps
@@ -336,7 +340,7 @@ struct HealthData {
 
   HealthWorkoutData workout; //!< The workout going on
 
-#if PBL_ROUND
+#if HEALTH_ORBIT_VIEW
   HealthSpans walks[HEALTH_DATA_WALK_DAYS]; //!< Walks and runs of today and the days before it
   uint8_t walks_read;                       //!< Bit per day of those read
   time_t walks_midnight;                    //!< Today's midnight when they were read
