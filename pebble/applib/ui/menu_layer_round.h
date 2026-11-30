@@ -74,6 +74,15 @@ bool menu_round_list_wraps(int16_t frame_h, int16_t content_h);
 int16_t menu_round_rest_offset(int16_t frame_h, int16_t content_h, int16_t span_y, int16_t span_h,
                                int16_t top_space, int16_t bottom_space);
 
+//! The arc of a circle concentric with the \a display, \a radius big, beside the rows from \a top
+//! to \a bottom in screen coordinates, on the display's left side, or its \a right, as angles
+//! clockwise from the top for graphics_fill_radial_internal(). It is cut to within \a reach, an
+//! angle, of the middle of that side: a line along the bezel ends there, short of the top and
+//! bottom, where it would turn across the rows.
+//! @return false if no part of the arc is beside the rows within that
+bool menu_round_side_arc(GSize display, int16_t radius, int16_t top, int16_t bottom, bool right,
+                         int32_t reach, int32_t *angle_start, int32_t *angle_end);
+
 //! The shape \a progress thousandths of the way from \a from to \a to: the box in between, its
 //! corners as round as half its shorter side. A pill and a circle are both such boxes, so every
 //! step is a single pill or circle. Past either end, when \a progress overshoots 0 to 1000, the

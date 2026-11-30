@@ -95,6 +95,33 @@ int16_t menu_round_rest_offset(int16_t frame_h, int16_t content_h, int16_t span_
   return PBL_CLAMP(centred, lowest, highest);
 }
 
+//! The angle, clockwise from the top, of the point of a circle of \a radius on the given side of
+//! its middle, \a dy below the middle, or the top or bottom of it past them
+static int32_t prv_side_angle(int32_t radius, int32_t dy, bool right) {
+  dy = PBL_CLAMP(dy, -radius, radius);
+  const int32_t half_chord = integer_sqrt(((int64_t)radius * radius) - ((int64_t)dy * dy));
+  // Down from the top, the right side turns from 0 to half a turn, the left one from a whole turn
+  const int32_t angle = atan2_lookup((int16_t)(right ? half_chord : -half_chord), (int16_t)-dy);
+  return (!right && (angle == 0)) ? TRIG_MAX_ANGLE : angle;
+}
+
+bool menu_round_side_arc(GSize display, int16_t radius, int16_t top, int16_t bottom, bool right,
+                         int32_t reach, int32_t *angle_start, int32_t *angle_end) {
+  const int32_t middle_y = display.h / 2;
+  const int32_t at_top = prv_side_angle(radius, top - middle_y, right);
+  const int32_t at_bottom = prv_side_angle(radius, bottom - middle_y, right);
+  const int32_t side = right ? (TRIG_MAX_ANGLE / 4) : ((TRIG_MAX_ANGLE * 3) / 4);
+  // Clockwise, the right side runs down and the left one up
+  const int32_t start = PBL_MAX(right ? at_top : at_bottom, side - reach);
+  const int32_t end = PBL_MIN(right ? at_bottom : at_top, side + reach);
+  if (end <= start) {
+    return false;
+  }
+  *angle_start = start;
+  *angle_end = end;
+  return true;
+}
+
 static int32_t prv_lerp(int32_t from, int32_t to, int32_t progress) {
   return from + (((to - from) * progress) / 1000);
 }
