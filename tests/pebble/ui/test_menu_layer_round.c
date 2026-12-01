@@ -584,22 +584,59 @@ void test_menu_layer_round__banner_moves_smoothly(void) {
 }
 
 #define ARC_RADIUS 120
-#define ARC_REACH  (TRIG_MAX_ANGLE / 8)
 //! atan2_lookup() is good to about a fifth of a degree
 #define ARC_SLACK (TRIG_MAX_ANGLE / 720)
+//! From the arc's middle line to an obstacle's pixel centres
+#define ARC_CLEARANCE 4
+#define ICON          25
+
+//! The point of the arc's middle line at \a angle, clockwise from the top, in sixteenths of a px
+static GPoint prv_arc_point(int32_t angle) {
+  return GPoint(130 * 16 + (ARC_RADIUS * 16 * sin_lookup(angle)) / TRIG_MAX_RATIO,
+                130 * 16 - (ARC_RADIUS * 16 * cos_lookup(angle)) / TRIG_MAX_RATIO);
+}
+
+//! Distance in sixteenths of a px from the arc's middle line at \a angle to \a box's pixel centres
+static int32_t prv_arc_box_distance(int32_t angle, GRect box) {
+  const GPoint p = prv_arc_point(angle);
+  const int32_t dx =
+      PBL_MAX(PBL_MAX(box.origin.x * 16 - p.x, p.x - (box.origin.x + box.size.w - 1) * 16), 0);
+  const int32_t dy =
+      PBL_MAX(PBL_MAX(box.origin.y * 16 - p.y, p.y - (box.origin.y + box.size.h - 1) * 16), 0);
+  return prv_distance(dx, dy);
+}
+
+//! Every point of the arc from \a start to \a end keeps the clearance from every box
+static void prv_assert_arc_clear(int32_t start, int32_t end, const GRect *boxes, int count) {
+  for (int32_t angle = start; angle <= end; angle += TRIG_MAX_ANGLE / 4096) {
+    for (int i = 0; i < count; i++) {
+      cl_assert(prv_arc_box_distance(angle, boxes[i]) >= ARC_CLEARANCE * 16);
+    }
+  }
+}
+
+static bool prv_side_arc(int16_t top, int16_t bottom, bool right, const GRect *boxes, int count,
+                         int32_t *start, int32_t *end) {
+  const MenuRoundArcObstacles obstacles = {
+    .boxes = boxes,
+    .num_boxes = (uint16_t)count,
+    .clearance = ARC_CLEARANCE,
+  };
+  return menu_round_side_arc(DISPLAY, ARC_RADIUS, top, bottom, right, &obstacles, start, end);
+}
 
 void test_menu_layer_round__side_arc_beside_the_middle(void) {
   int32_t start, end;
   // Rows across the middle: the arc on the left side runs up from below the middle to above it
-  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, false, ARC_REACH, &start, &end));
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, false, nullptr, &start, &end));
   cl_assert(start < (TRIG_MAX_ANGLE * 3) / 4);
   cl_assert(end > (TRIG_MAX_ANGLE * 3) / 4);
   // Symmetric about the middle, give or take the lookup's precision
   cl_assert(PBL_ABS((start + end) - (TRIG_MAX_ANGLE * 3) / 2) <= 2 * ARC_SLACK);
   // The right side is the mirror
   int32_t right_start, right_end;
-  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, true, ARC_REACH, &right_start,
-                                &right_end));
+  cl_assert(
+      menu_round_side_arc(DISPLAY, ARC_RADIUS, 120, 140, true, nullptr, &right_start, &right_end));
   cl_assert(PBL_ABS(right_start - (TRIG_MAX_ANGLE - end)) <= 2 * ARC_SLACK);
   cl_assert(PBL_ABS(right_end - (TRIG_MAX_ANGLE - start)) <= 2 * ARC_SLACK);
 }
@@ -607,7 +644,7 @@ void test_menu_layer_round__side_arc_beside_the_middle(void) {
 void test_menu_layer_round__side_arc_meets_the_rows(void) {
   // The ends of the arc are on the rows' top and bottom: the points at those angles are there
   int32_t start, end;
-  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 100, 150, false, ARC_REACH, &start, &end));
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 100, 150, false, nullptr, &start, &end));
   const int32_t bottom_y = 130 - (ARC_RADIUS * cos_lookup(start)) / TRIG_MAX_RATIO;
   const int32_t top_y = 130 - (ARC_RADIUS * cos_lookup(end)) / TRIG_MAX_RATIO;
   cl_assert(PBL_ABS(bottom_y - 150) <= 1);
@@ -617,40 +654,184 @@ void test_menu_layer_round__side_arc_meets_the_rows(void) {
   cl_assert(sin_lookup(end) < 0);
 }
 
-void test_menu_layer_round__side_arc_is_cut_to_its_reach(void) {
+void test_menu_layer_round__side_arc_reaches_the_top_and_bottom_when_clear(void) {
   int32_t start, end;
-  // Rows over the whole display: the arc ends the reach either side of the middle of the side,
-  // short of the top and bottom
-  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, -50, 310, false, ARC_REACH, &start, &end));
-  cl_assert_equal_i(start, (TRIG_MAX_ANGLE * 3) / 4 - ARC_REACH);
-  cl_assert_equal_i(end, (TRIG_MAX_ANGLE * 3) / 4 + ARC_REACH);
-  // Rows running past the cut keep the part within it
-  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, 0, 130, false, ARC_REACH, &start, &end));
-  cl_assert_equal_i(end, (TRIG_MAX_ANGLE * 3) / 4 + ARC_REACH);
-  cl_assert(PBL_ABS(start - (TRIG_MAX_ANGLE * 3) / 4) <= ARC_SLACK);
-  // Rows wholly beyond it have none, at the top as at the bottom
-  const int16_t cut_dy = (int16_t)((ARC_RADIUS * sin_lookup(ARC_REACH)) / TRIG_MAX_RATIO);
-  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, 0, 130 - cut_dy - 2, false, ARC_REACH, &start,
-                                 &end));
-  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, 130 + cut_dy + 2, 260, false, ARC_REACH,
-                                 &start, &end));
-  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, -100, -10, true, ARC_REACH, &start, &end));
+  // Rows over the whole display and nothing in the way: the whole of the left side
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, -50, 310, false, nullptr, &start, &end));
+  cl_assert_equal_i(start, TRIG_MAX_ANGLE / 2);
+  cl_assert_equal_i(end, TRIG_MAX_ANGLE);
+  // Boxes clear of the circle change nothing
+  const GRect clear[] = {GRect(50, 70, ICON, ICON), GRect(50, 165, ICON, ICON)};
+  cl_assert(prv_side_arc(-50, 310, false, clear, (int)PBL_ARRAY_SIZE(clear), &start, &end));
+  cl_assert_equal_i(start, TRIG_MAX_ANGLE / 2);
+  cl_assert_equal_i(end, TRIG_MAX_ANGLE);
+  // Rows wholly off the screen have none, at the top as at the bottom
+  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, -100, -10, true, nullptr, &start, &end));
+  cl_assert(!menu_round_side_arc(DISPLAY, ARC_RADIUS, 270, 330, false, nullptr, &start, &end));
 }
 
-void test_menu_layer_round__side_arc_moves_with_the_rows(void) {
-  // Rows moving down move both ends of the arc down the left side, up the angles, steadily
+void test_menu_layer_round__side_arc_stops_short_of_a_box(void) {
+  // A box poking out towards the circle above the middle: the arc runs up to it, as near as the
+  // clearance lets it, and none of it is past it
+  const GRect box = GRect(40, 20, ICON, ICON);
+  int32_t start, end;
+  cl_assert(prv_side_arc(-50, 310, false, &box, 1, &start, &end));
+  cl_assert_equal_i(start, TRIG_MAX_ANGLE / 2);
+  cl_assert(end < TRIG_MAX_ANGLE);
+  prv_assert_arc_clear(start, end, &box, 1);
+  // Tight: a sixteenth of a px further round it is within the clearance
+  cl_assert(prv_arc_box_distance(end + TRIG_MAX_ANGLE / 2048, box) < ARC_CLEARANCE * 16);
+  // Below the middle only the bottom end stops, and the right side is the mirror
+  const GRect low = GRect(40, 260 - 20 - ICON, ICON, ICON);
+  int32_t low_start, low_end;
+  cl_assert(prv_side_arc(-50, 310, false, &low, 1, &low_start, &low_end));
+  cl_assert_equal_i(low_end, TRIG_MAX_ANGLE);
+  cl_assert(PBL_ABS((low_start - TRIG_MAX_ANGLE / 2) - (TRIG_MAX_ANGLE - end)) <= 2 * ARC_SLACK);
+  const GRect mirror = GRect(260 - 40 - ICON, 20, ICON, ICON);
+  int32_t right_start, right_end;
+  cl_assert(prv_side_arc(-50, 310, true, &mirror, 1, &right_start, &right_end));
+  cl_assert(PBL_ABS(right_start - (TRIG_MAX_ANGLE - end)) <= 2 * ARC_SLACK);
+}
+
+void test_menu_layer_round__side_arc_draws_nothing_beyond_a_box(void) {
+  // A box in the way cuts the arc off there, though one further round is clear of the circle
+  const GRect boxes[] = {GRect(40, 20, ICON, ICON), GRect(110, -20, ICON, ICON)};
+  int32_t start, end, only_start, only_end;
+  cl_assert(prv_side_arc(-50, 310, false, boxes, (int)PBL_ARRAY_SIZE(boxes), &start, &end));
+  cl_assert(prv_side_arc(-50, 310, false, boxes, 1, &only_start, &only_end));
+  cl_assert_equal_i(end, only_end);
+  // The far box alone lets the arc run under it, keeping clear
+  cl_assert(prv_side_arc(-50, 310, false, &boxes[1], 1, &start, &end));
+  prv_assert_arc_clear(start, end, &boxes[1], 1);
+  cl_assert(end > only_end);
+  // A box across the arc beside the middle leaves nothing of it
+  const GRect across = GRect(0, 118, ICON, ICON);
+  cl_assert(!prv_side_arc(-50, 310, false, &across, 1, &start, &end));
+  // Rows all above the middle grow from their bottom: a box in the way there leaves nothing
+  cl_assert(!prv_side_arc(0, 40, false, boxes, 1, &start, &end));
+}
+
+void test_menu_layer_round__side_arc_clears_tell_where_a_box_comes_nearest(void) {
+  int32_t angle = -1;
+  // Well inside the circle
+  cl_assert(
+      menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE, GRect(60, 60, ICON, ICON), &angle));
+  cl_assert_equal_i(angle, -1);
+  // Its top left corner within the clearance: nearest there, up and to the left
+  const GRect box = GRect(40, 34, ICON, ICON);
+  cl_assert(!menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE, box, &angle));
+  cl_assert(PBL_ABS(angle - (TRIG_MAX_ANGLE - atan2_lookup(130 - 40, 130 - 34))) <= ARC_SLACK);
+  // Outside the circle, nearest at its nearest point
+  cl_assert(
+      !menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE, GRect(118, 6, ICON, 2), &angle));
+  cl_assert(PBL_ABS(angle) <= ARC_SLACK);
+  cl_assert(
+      menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE, GRect(118, -10, ICON, 2), nullptr));
+}
+
+void test_menu_layer_round__side_arc_is_held_back(void) {
+  // A hold keeps the end within MENU_ROUND_ARC_HOLD_SPEED times its distance of the point
+  const int32_t touch = (TRIG_MAX_ANGLE * 7) / 8;
+  const MenuRoundArcHold hold = {.angle = touch, .distance = 10};
+  const MenuRoundArcObstacles obstacles = {
+    .clearance = ARC_CLEARANCE,
+    .holds = &hold,
+    .num_holds = 1
+  };
+  int32_t start, end;
+  cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, -50, 310, false, &obstacles, &start, &end));
+  cl_assert_equal_i(start, TRIG_MAX_ANGLE / 2);
+  const int32_t room = (end - touch) * 2 * 314 * ARC_RADIUS / (TRIG_MAX_ANGLE * 100);
+  cl_assert(PBL_ABS(room - 10 * MENU_ROUND_ARC_HOLD_SPEED) <= 1);
+  // There it holds the bottom end instead
+  const MenuRoundArcHold low = {
+    .angle = TRIG_MAX_ANGLE - touch + TRIG_MAX_ANGLE / 2,
+    .distance = 0
+  };
+  const MenuRoundArcObstacles low_obstacles = {
+    .clearance = ARC_CLEARANCE,
+    .holds = &low,
+    .num_holds = 1
+  };
+  cl_assert(
+      menu_round_side_arc(DISPLAY, ARC_RADIUS, -50, 310, false, &low_obstacles, &start, &end));
+  cl_assert_equal_i(start, low.angle);
+  cl_assert_equal_i(end, TRIG_MAX_ANGLE);
+}
+
+//! The boxes of a list's rows, ROW_PITCH apart, \a shift px up from where they start, easing off
+//! the circle towards the top as round rows do, so the upper ones come to cross it
+#define ROW_PITCH 46
+#define NUM_ROWS  4
+static GRect prv_moving_box(int i, int32_t shift) {
+  const int32_t y = 118 - (i * ROW_PITCH) - shift;
+  const int32_t rise = PBL_MAX(130 - y, 0);
+  return GRect((int16_t)(22 + (rise * 3) / 5), (int16_t)y, ICON, ICON);
+}
+
+//! The arc beside the rows, with holds for those clear of the circle looking along their way
+static bool prv_moving_arc(int32_t shift, bool hold, int32_t *start, int32_t *end) {
+  GRect boxes[NUM_ROWS];
+  MenuRoundArcHold holds[NUM_ROWS * 2];
+  uint16_t num_holds = 0;
+  for (int i = 0; i < NUM_ROWS; i++) {
+    boxes[i] = prv_moving_box(i, shift);
+    if (!hold || !menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE, boxes[i], nullptr)) {
+      continue;
+    }
+    for (int dir = -1; dir <= 1; dir += 2) {
+      for (int16_t d = 1; d < 120; d++) {
+        int32_t angle;
+        if (!menu_round_arc_clears(DISPLAY, ARC_RADIUS, ARC_CLEARANCE,
+                                   prv_moving_box(i, shift + dir * d), &angle)) {
+          holds[num_holds++] = (MenuRoundArcHold){.angle = angle, .distance = d};
+          break;
+        }
+      }
+    }
+  }
+  const MenuRoundArcObstacles obstacles = {
+    .boxes = boxes,
+    .num_boxes = NUM_ROWS,
+    .clearance = ARC_CLEARANCE,
+    .holds = holds,
+    .num_holds = num_holds,
+  };
+  const int16_t bottom = (int16_t)(118 - shift + ICON);
+  return menu_round_side_arc(DISPLAY, ARC_RADIUS, bottom - NUM_ROWS * ROW_PITCH, bottom, false,
+                             &obstacles, start, end);
+}
+
+void test_menu_layer_round__side_arc_ends_move_smoothly(void) {
+  // Rows moving up a px at a time: their upper boxes come to cross the circle in turn. On its own
+  // the cut would jump back each time the next box reached the line; held, the end never moves
+  // more than the hold speed allows, plus the rows' own px, and always keeps clear.
   int32_t prev_start = 0;
   int32_t prev_end = 0;
-  for (int16_t top = 80; top <= 160; top++) {
-    int32_t start, end;
-    cl_assert(menu_round_side_arc(DISPLAY, ARC_RADIUS, top, top + 20, false, TRIG_MAX_ANGLE / 4,
-                                  &start, &end));
-    if (top > 80) {
-      cl_assert(start < prev_start);
-      cl_assert(end < prev_end);
-      cl_assert(prev_start - start < TRIG_MAX_ANGLE / 90);
+  int32_t prev_hard_end = 0;
+  int32_t hard_jump = 0;
+  for (int32_t shift = 0; shift <= 2 * ROW_PITCH; shift++) {
+    int32_t start, end, hard_start, hard_end;
+    cl_assert(prv_moving_arc(shift, true, &start, &end));
+    cl_assert(prv_moving_arc(shift, false, &hard_start, &hard_end));
+    GRect boxes[NUM_ROWS];
+    for (int i = 0; i < NUM_ROWS; i++) {
+      boxes[i] = prv_moving_box(i, shift);
+    }
+    prv_assert_arc_clear(start, end, boxes, NUM_ROWS);
+    cl_assert(end <= hard_end);
+    if (shift > 0) {
+      const int32_t moved = PBL_ABS(end - prev_end) * 2 * 314 * ARC_RADIUS / (TRIG_MAX_ANGLE * 100);
+      cl_assert(moved <= MENU_ROUND_ARC_HOLD_SPEED + 2);
+      cl_assert(PBL_ABS(start - prev_start) * 2 * 314 * ARC_RADIUS / (TRIG_MAX_ANGLE * 100) <=
+                MENU_ROUND_ARC_HOLD_SPEED + 2);
+      hard_jump = PBL_MAX(hard_jump, PBL_ABS(hard_end - prev_hard_end) * 2 * 314 * ARC_RADIUS /
+                                         (TRIG_MAX_ANGLE * 100));
     }
     prev_start = start;
     prev_end = end;
+    prev_hard_end = hard_end;
   }
+  // The rows do bring boxes to the line, where the unheld cut jumps
+  cl_assert(hard_jump > 10);
 }
