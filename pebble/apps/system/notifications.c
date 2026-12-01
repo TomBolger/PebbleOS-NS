@@ -58,6 +58,26 @@ typedef struct LoadedNotificationNode {
   bool icon_is_default;
 } LoadedNotificationNode;
 
+#if PBL_ROUND
+//! A run of the screen tops of a row's content at which an open stack's icon comes within the
+//! clearance of its line's circle, with where on the circle it does at either end of the run
+typedef struct {
+  int16_t first_top;
+  int16_t last_top;
+  int32_t first_angle;
+  int32_t last_angle;
+} StackIconTouch;
+
+//! Where the icons of an open stack touch its line's circle, for rows \a height tall with icons
+//! of \a icon size: they move along the rows' path, so that depends only on where they are
+typedef struct {
+  int16_t height;
+  GSize icon;
+  uint8_t num_runs;
+  StackIconTouch runs[4];
+} StackIconTouches;
+#endif
+
 typedef struct NotificationsData {
   Window window;
   MenuLayer menu_layer;
@@ -82,6 +102,9 @@ typedef struct NotificationsData {
   bool fold_opening;
   //! How open the folding rows are, in thousandths; overshoots a little past FOLD_FULL
   int32_t fold_amount;
+#if PBL_ROUND
+  StackIconTouches stack_touches;
+#endif
 } NotificationsData;
 
 static NotificationsData *s_data = nullptr;
@@ -98,10 +121,14 @@ static const unsigned int MAX_ACTIVE_NOTIFICATIONS = 10;
 #define STACK_LINE_WIDTH   2
 #define STACK_LINE_GAP     4
 #if PBL_ROUND
-//! An open stack's line keeps to this much of the left side either way of its middle. Further
-//! round, rows easing off the rim bring their icons into it, about 55 degrees round at the
-//! smallest text size and later at larger ones.
-#define STACK_LINE_REACH PBL_DEG_TO_TRIGANGLE(50)
+//! Empty pixels an open stack's line keeps between it and its icons
+#define STACK_LINE_ICON_GAP 2
+//! The same from the line's middle to the icons' pixel centres, for menu_round_side_arc(): the
+//! line's smoothed pixels have their centres up to 1.75 px from its middle, and pixels with that
+//! many empty ones between have centres one more apart
+#define STACK_LINE_CLEARANCE (STACK_LINE_ICON_GAP + 3)
+//! Most rows of an open stack on screen at once
+#define STACK_LINE_MAX_ROWS 12
 #endif
 //! Space between the stack line and where the selection highlight starts
 #define STACK_LINE_HIGHLIGHT_GAP PBL_IF_ROUND_ELSE(4, 2)
@@ -442,20 +469,76 @@ static int16_t prv_round_header_left(const NotificationsData *data, int16_t inde
   return left + depth * HEADER_INDENT_STEP;
 }
 
-static int16_t prv_round_rim_at_row(const Layer *cell_layer, GRect bounds) {
-  const GPoint on_screen = layer_convert_point_to_screen(cell_layer, bounds.origin);
-  return prv_rim_for_screen_row(on_screen.y, bounds.size.h);
-}
-
 //! Where the icon of a row in an open stack starts, clear of its line (the icon is centred, about
 //! 26 px tall): beside the line's inner edge in the middle, eased off the rim near the ends as the
 //! rows are.
-static int16_t prv_stack_arc_clearance(const Layer *cell_layer, GRect bounds) {
-  const GPoint on_screen = layer_convert_point_to_screen(cell_layer, bounds.origin);
-  int16_t dy = on_screen.y + bounds.size.h / 2 - PBL_DISPLAY_HEIGHT / 2;
+static int16_t prv_stack_arc_clearance(int16_t screen_top, int16_t height) {
+  int16_t dy = screen_top + height / 2 - PBL_DISPLAY_HEIGHT / 2;
   dy += (dy > 0) ? 13 : -13;
   const int16_t inset = STACK_LINE_EDGE + STACK_LINE_WIDTH;
   return inset + notifications_round_path_x(PBL_DISPLAY_WIDTH / 2 - inset, dy) + STACK_LINE_GAP;
+}
+
+//! Where a row's icon and text start from the cell's left, for its content at \a screen_top,
+//! \a height tall: clear of the rim, and inside an open stack of its line. Rows away from the
+//! centre start further in, and near the ends move on along the rim, see prv_round_shift().
+static int16_t prv_round_item_left(int16_t screen_top, int16_t height, bool in_stack) {
+  const int16_t left = prv_rim_for_screen_row(screen_top, height) + 4;
+  return in_stack ? PBL_MAX(left + 7, prv_stack_arc_clearance(screen_top, height)) : left;
+}
+
+//! The box of the \a icon of a row in an open stack, in screen coordinates and cut to the
+//! screen, with the row's cell at \a screen_x and its content at \a screen_top, \a height tall
+static GRect prv_stack_icon_box(int16_t screen_x, int16_t screen_top, int16_t height, GSize icon) {
+  const int16_t left = prv_round_item_left(screen_top, height, true /* in_stack */);
+  GRect box = GRect(screen_x + prv_round_shift(left) + prv_round_inset(left),
+                    screen_top + (height - icon.h) / 2, icon.w, icon.h);
+  grect_clip(&box, &GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
+  return box;
+}
+
+static int16_t prv_stack_line_radius(void) {
+  return PBL_DISPLAY_WIDTH / 2 - STACK_LINE_EDGE - STACK_LINE_WIDTH / 2;
+}
+
+//! Whether an open stack's icon at \a box comes within the clearance of its line's circle, and
+//! where on it if so
+static bool prv_stack_icon_near_line(GRect box, int32_t *angle) {
+  return !grect_is_empty(&box) &&
+         !menu_round_arc_clears(GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT),
+                                prv_stack_line_radius(), STACK_LINE_CLEARANCE, box, angle);
+}
+
+//! Where the icons of an open stack's rows, \a height tall, touch its line's circle, worked out
+//! for each top their content can have on screen the first time it is asked for
+static const StackIconTouches *prv_stack_icon_touches(NotificationsData *data, int16_t screen_x,
+                                                      int16_t height, GSize icon) {
+  StackIconTouches *touches = &data->stack_touches;
+  if ((touches->height == height) && gsize_equal(&touches->icon, &icon)) {
+    return touches;
+  }
+  *touches = (StackIconTouches){.height = height, .icon = icon};
+  bool in_run = false;
+  for (int16_t top = -height; top <= PBL_DISPLAY_HEIGHT; top++) {
+    int32_t angle;
+    if (!prv_stack_icon_near_line(prv_stack_icon_box(screen_x, top, height, icon), &angle)) {
+      in_run = false;
+      continue;
+    }
+    if (!in_run) {
+      if (touches->num_runs == PBL_ARRAY_SIZE(touches->runs)) {
+        break;
+      }
+      touches->runs[touches->num_runs++] = (StackIconTouch){
+        .first_top = top,
+        .first_angle = angle,
+      };
+      in_run = true;
+    }
+    touches->runs[touches->num_runs - 1].last_top = top;
+    touches->runs[touches->num_runs - 1].last_angle = angle;
+  }
+  return touches;
 }
 
 // Round lists slide like rectangular ones and stop the last row one row from the middle instead
@@ -551,8 +634,94 @@ static void prv_draw_header_row(GContext *ctx, const Layer *cell_layer, GRect bo
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, nullptr);
 }
 
+#if PBL_ROUND
+//! Holds the line's ends back for an icon clear of its circle now, its row's content at \a top:
+//! where moving up or down would first bring it within the clearance. Returns how many it adds.
+static uint16_t prv_add_stack_icon_holds(const StackIconTouches *touches, int16_t top,
+                                         MenuRoundArcHold *holds) {
+  const StackIconTouch *above = nullptr;
+  const StackIconTouch *below = nullptr;
+  for (uint8_t i = 0; i < touches->num_runs; i++) {
+    const StackIconTouch *run = &touches->runs[i];
+    if ((run->last_top < top) && (!above || (run->last_top > above->last_top))) {
+      above = run;
+    }
+    if ((run->first_top > top) && (!below || (run->first_top < below->first_top))) {
+      below = run;
+    }
+  }
+  uint16_t count = 0;
+  if (above) {
+    holds[count++] =
+        (MenuRoundArcHold){.angle = above->last_angle, .distance = top - above->last_top};
+  }
+  if (below) {
+    holds[count++] =
+        (MenuRoundArcHold){.angle = below->first_angle, .distance = below->first_top - top};
+  }
+  return count;
+}
+
+//! The arc of the line of the open stack that the row at \a row_index, drawn in \a cell_layer,
+//! is in: beside all its rows, from the gap at the stack's ends, and cut short of every icon of
+//! it on screen, so the parts the rows draw make one line.
+static bool prv_stack_line_arc(NotificationsData *data, const Layer *cell_layer, int16_t row_index,
+                               int32_t *angle_start, int32_t *angle_end) {
+  const GPoint origin = layer_convert_point_to_screen(cell_layer, GPointZero);
+  int16_t index = row_index;
+  int16_t top = origin.y;
+  // Back up to the stack's first row
+  for (;;) {
+    const NotificationShadeRow *above = notification_shade_row(&data->shade, index - 1);
+    if (!above || !above->in_stack) {
+      break;
+    }
+    index--;
+    top -= prv_row_height_at(data, index);
+  }
+  GRect boxes[STACK_LINE_MAX_ROWS];
+  MenuRoundArcHold holds[2 * STACK_LINE_MAX_ROWS];
+  MenuRoundArcObstacles obstacles = {
+    .boxes = boxes,
+    .clearance = STACK_LINE_CLEARANCE,
+    .holds = holds,
+  };
+  // The line starts the gap below the first row's content, which slides in while it opens
+  const NotificationShadeRow *first = notification_shade_row(&data->shade, index);
+  const int16_t stack_top =
+      top + PBL_MIN(prv_row_height_at(data, index) - prv_full_row_height(first), 0) +
+      STACK_LINE_GAP;
+  int16_t stack_bottom = stack_top;
+  for (const NotificationShadeRow *row = notification_shade_row(&data->shade, index);
+       row && row->in_stack; row = notification_shade_row(&data->shade, ++index)) {
+    const int16_t height = prv_row_height_at(data, index);
+    // Opening and closing rows slide out from under the row above at full size
+    const int16_t full = prv_full_row_height(row);
+    const int16_t content_top = top + PBL_MIN(height - full, 0);
+    stack_bottom = top + height - STACK_LINE_GAP;
+    const bool on_screen = (height > 0) && (content_top < PBL_DISPLAY_HEIGHT) && (top + height > 0);
+    LoadedNotificationNode *loaded = on_screen ? prv_load_row_item(data, row) : nullptr;
+    if (loaded && loaded->icon && (obstacles.num_boxes < STACK_LINE_MAX_ROWS)) {
+      const GSize icon = gdraw_command_image_get_bounds_size(loaded->icon);
+      const GRect box = prv_stack_icon_box(origin.x, content_top, full, icon);
+      boxes[obstacles.num_boxes++] = box;
+      if (!prv_stack_icon_near_line(box, nullptr)) {
+        obstacles.num_holds +=
+            prv_add_stack_icon_holds(prv_stack_icon_touches(data, origin.x, full, icon),
+                                     content_top, &holds[obstacles.num_holds]);
+      }
+    }
+    top += height;
+  }
+  return menu_round_side_arc(GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT), prv_stack_line_radius(),
+                             stack_top, stack_bottom, false /* right */, &obstacles, angle_start,
+                             angle_end);
+}
+#endif
+
 //! A line down the left of an open stack ties its notifications together. On round watches it
-//! is an arc of a circle concentric with the display, cut off short of the top and bottom.
+//! is an arc of a circle concentric with the display, running towards the top and bottom as far
+//! as the stack's icons leave it room.
 static void prv_draw_stack_line(GContext *ctx, const Layer *cell_layer, GRect bounds,
                                 int16_t row_index) {
   const NotificationShadeRow *above = notification_shade_row(&s_data->shade, row_index - 1);
@@ -565,8 +734,8 @@ static void prv_draw_stack_line(GContext *ctx, const Layer *cell_layer, GRect bo
                                            ? notification_style_bg()
                                            : notification_style_fg());
 #endif
-  // Each row draws its part of the arc, on past its ends into a neighbour in the stack, which
-  // clips it, so the parts join without a seam.
+  // Each row draws its part of the stack's arc, on past its ends into a neighbour in the stack,
+  // which clips it, so the parts join without a seam.
   const GPoint origin = layer_convert_point_to_screen(cell_layer, GPointZero);
   const int16_t top = origin.y + bounds.origin.y +
                       ((above && above->in_stack) ? -STACK_LINE_WIDTH : STACK_LINE_GAP);
@@ -574,10 +743,16 @@ static void prv_draw_stack_line(GContext *ctx, const Layer *cell_layer, GRect bo
                          ((below && below->in_stack) ? STACK_LINE_WIDTH : -STACK_LINE_GAP);
   const int16_t outer = PBL_DISPLAY_WIDTH / 2 - STACK_LINE_EDGE;
   const GSize display = GSize(PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
+  int32_t row_start;
+  int32_t row_end;
   int32_t angle_start;
   int32_t angle_end;
-  if (menu_round_side_arc(display, outer - STACK_LINE_WIDTH / 2, top, bottom, false /* right */,
-                          STACK_LINE_REACH, &angle_start, &angle_end)) {
+  if (menu_round_side_arc(display, prv_stack_line_radius(), top, bottom, false /* right */, nullptr,
+                          &row_start, &row_end) &&
+      prv_stack_line_arc(s_data, cell_layer, row_index, &angle_start, &angle_end) &&
+      (PBL_MIN(angle_end, row_end) > PBL_MAX(angle_start, row_start))) {
+    angle_start = PBL_MAX(angle_start, row_start);
+    angle_end = PBL_MIN(angle_end, row_end);
     const GPoint center = GPoint(display.w / 2 - origin.x, display.h / 2 - origin.y);
     graphics_fill_radial_capped_internal(ctx, center, outer - STACK_LINE_WIDTH, outer, angle_start,
                                          angle_end);
@@ -620,12 +795,8 @@ static void prv_draw_item_row(GContext *ctx, const Layer *cell_layer, GRect boun
   }
 
 #if PBL_ROUND
-  // Keep the icon and text clear of the rim, and inside an open stack of its arc: rows away from
-  // the centre start further in, and near the ends move on along the rim.
-  int16_t left = prv_round_rim_at_row(cell_layer, bounds) + 4;
-  if (row->in_stack) {
-    left = PBL_MAX(left + 7, prv_stack_arc_clearance(cell_layer, bounds));
-  }
+  const int16_t left = prv_round_item_left(
+      layer_convert_point_to_screen(cell_layer, bounds.origin).y, bounds.size.h, row->in_stack);
   const int16_t inset = prv_round_inset(left);
   bounds.origin.x += prv_round_shift(left);
 #else
