@@ -426,6 +426,91 @@ void test_menu_layer_round__list_scroll(void) {
   cl_assert_equal_i(menu_round_list_scroll(4, 5, 38, 2), 0);
 }
 
+#define LIST_ROW_H      38
+#define LIST_MAX_SCROLL (3 * LIST_ROW_H)
+#define LIST_FRAME_H    260
+
+void test_menu_layer_round__list_drag_does_nothing_when_the_list_fits(void) {
+  cl_assert_equal_i(menu_round_list_drag(0, -100, 0, LIST_FRAME_H), 0);
+  cl_assert_equal_i(menu_round_list_drag(0, 100, 0, LIST_FRAME_H), 0);
+}
+
+void test_menu_layer_round__list_drag_follows_the_finger(void) {
+  // Up moves the rows up, 1:1, from wherever the drag began
+  cl_assert_equal_i(menu_round_list_drag(0, -1, LIST_MAX_SCROLL, LIST_FRAME_H), 1);
+  cl_assert_equal_i(menu_round_list_drag(0, -50, LIST_MAX_SCROLL, LIST_FRAME_H), 50);
+  cl_assert_equal_i(menu_round_list_drag(LIST_ROW_H, 20, LIST_MAX_SCROLL, LIST_FRAME_H),
+                    LIST_ROW_H - 20);
+  cl_assert_equal_i(menu_round_list_drag(LIST_ROW_H, -76, LIST_MAX_SCROLL, LIST_FRAME_H),
+                    LIST_MAX_SCROLL);
+}
+
+void test_menu_layer_round__list_drag_rubber_bands_past_the_ends(void) {
+  // Past an end the rows follow at half the finger's speed at first, as touch lists do...
+  const int32_t past_top = menu_round_list_drag(0, 10, LIST_MAX_SCROLL, LIST_FRAME_H);
+  const int32_t past_bottom =
+      menu_round_list_drag(LIST_MAX_SCROLL, -10, LIST_MAX_SCROLL, LIST_FRAME_H);
+  cl_assert_equal_i(past_top, -4);
+  cl_assert_equal_i(past_bottom, LIST_MAX_SCROLL + 4);
+  // ... and no further than a sixth of the screen however far it goes
+  const int32_t far = menu_round_list_drag(0, 2000, LIST_MAX_SCROLL, LIST_FRAME_H);
+  cl_assert(far < 0);
+  cl_assert(far > -(LIST_FRAME_H / 6));
+  cl_assert(menu_round_list_drag(0, 100, LIST_MAX_SCROLL, LIST_FRAME_H) > far);
+}
+
+void test_menu_layer_round__list_rest_lines_rows_up(void) {
+  cl_assert_equal_i(menu_round_list_rest(0, LIST_MAX_SCROLL, LIST_ROW_H), 0);
+  cl_assert_equal_i(menu_round_list_rest(18, LIST_MAX_SCROLL, LIST_ROW_H), 0);
+  cl_assert_equal_i(menu_round_list_rest(19, LIST_MAX_SCROLL, LIST_ROW_H), LIST_ROW_H);
+  cl_assert_equal_i(menu_round_list_rest(2 * LIST_ROW_H + 5, LIST_MAX_SCROLL, LIST_ROW_H),
+                    2 * LIST_ROW_H);
+  // Within the list's ends
+  cl_assert_equal_i(menu_round_list_rest(-30, LIST_MAX_SCROLL, LIST_ROW_H), 0);
+  cl_assert_equal_i(menu_round_list_rest(LIST_MAX_SCROLL + 30, LIST_MAX_SCROLL, LIST_ROW_H),
+                    LIST_MAX_SCROLL);
+  cl_assert_equal_i(menu_round_list_rest(40, 0, LIST_ROW_H), 0);
+}
+
+void test_menu_layer_round__list_highlight_stays_on_its_row(void) {
+  // The row one above the middle, with the list moved 20 up, is 20 further up
+  cl_assert_equal_i(menu_round_list_highlight_at(-LIST_ROW_H, 0, 20, LIST_ROW_H, 2),
+                    -LIST_ROW_H - 20);
+  // and back where it was with the list
+  cl_assert_equal_i(menu_round_list_highlight_at(-LIST_ROW_H, 0, 0, LIST_ROW_H, 2), -LIST_ROW_H);
+  cl_assert_equal_i(menu_round_list_highlight_at(-LIST_ROW_H, LIST_ROW_H, 20, LIST_ROW_H, 2), -20);
+}
+
+void test_menu_layer_round__list_highlight_sticks_at_the_edges(void) {
+  // Moved up past where the first row rests, it stays there...
+  cl_assert_equal_i(menu_round_list_highlight_at(-LIST_ROW_H, 0, 60, LIST_ROW_H, 2),
+                    -2 * LIST_ROW_H);
+  cl_assert_equal_i(menu_round_list_highlight_at(-LIST_ROW_H, 0, LIST_MAX_SCROLL, LIST_ROW_H, 2),
+                    -2 * LIST_ROW_H);
+  // ... and down past where the last row rests, there
+  cl_assert_equal_i(menu_round_list_highlight_at(LIST_ROW_H, LIST_MAX_SCROLL, 40, LIST_ROW_H, 2),
+                    2 * LIST_ROW_H);
+}
+
+void test_menu_layer_round__list_row_at_is_the_row_under_the_highlight(void) {
+  // At rest: the rows from two above the middle
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, 0, LIST_ROW_H, 2, 8), 0);
+  cl_assert_equal_i(menu_round_list_row_at(0, 0, LIST_ROW_H, 2, 8), 2);
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, LIST_ROW_H, LIST_ROW_H, 2, 8), 1);
+  // Stuck at the top as the rows go up, it is on each in turn, the nearest
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, 18, LIST_ROW_H, 2, 8), 0);
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, 19, LIST_ROW_H, 2, 8), 1);
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, 60, LIST_ROW_H, 2, 8), 2);
+  // Stuck at the bottom as they go down
+  cl_assert_equal_i(menu_round_list_row_at(2 * LIST_ROW_H, LIST_MAX_SCROLL, LIST_ROW_H, 2, 8), 7);
+  cl_assert_equal_i(menu_round_list_row_at(2 * LIST_ROW_H, LIST_MAX_SCROLL - 20, LIST_ROW_H, 2, 8),
+                    6);
+  // Past the ends, the first and last rows
+  cl_assert_equal_i(menu_round_list_row_at(-2 * LIST_ROW_H, -40, LIST_ROW_H, 2, 8), 0);
+  cl_assert_equal_i(menu_round_list_row_at(2 * LIST_ROW_H, LIST_MAX_SCROLL + 40, LIST_ROW_H, 2, 8),
+                    7);
+}
+
 // A banner: the cap of a circle hanging into the top of the display, as over the launcher's apps,
 // with its icon and label
 #define BANNER_RADIUS  140
