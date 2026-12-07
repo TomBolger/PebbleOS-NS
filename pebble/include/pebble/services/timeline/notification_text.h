@@ -16,7 +16,8 @@
  * Rows are wrapped greedily by word, each as the text engine measures it, so that each can be
  * as wide as the display is where it is, and drawn one by one. A message is laid out once for
  * where its card ends, so that its last lines fit inside the display there: see
- * notification_text_fit_lay_out().
+ * notification_text_fit_lay_out(). With Word Wrap on, a message that scrolls is instead laid out
+ * where it is scrolled to: see NotificationTextWrap.
  * @{
  */
 
@@ -144,6 +145,121 @@ int16_t notification_text_fit_height(const NotificationTextFit *fit);
  * @param origin Where its first row is in the drawing box.
  */
 void notification_text_fit_draw(NotificationTextFit *fit, GContext *ctx, GPoint origin);
+
+/**
+ * @brief Most rows of a message laid out where it is scrolled to: those on screen, and a few
+ * beyond its top.
+ */
+#define NOTIFICATION_TEXT_WRAP_MAX_ROWS 32
+
+/** @brief A row of a message laid out where it is scrolled to. */
+typedef struct {
+  /** Where its text starts in the message. */
+  uint16_t start;
+  /** Where its text ends. */
+  uint16_t end;
+  /** Where it is: its top is this many lines below the top of the message's first line. */
+  int16_t line;
+  /** How wide it runs, centered on the column. */
+  int16_t w;
+} NotificationTextWrapRow;
+
+/** @brief A message laid out where it is scrolled to. */
+typedef struct {
+  /** The scroll offset it is laid out for, or INT16_MIN for none. */
+  int16_t scroll;
+  /** The first line in the middle band. */
+  uint16_t first;
+  /** The first line below the middle band. */
+  uint16_t below;
+  /** Where the message ends as laid out, so that what follows it follows its last row. Past the
+   * bottom of the screen, at least where it ends at the end of scrolling. */
+  int16_t height;
+  /** Number of rows. */
+  uint8_t num_rows;
+  /** The rows, top first. */
+  NotificationTextWrapRow rows[NOTIFICATION_TEXT_WRAP_MAX_ROWS];
+} NotificationTextWrapLayout;
+
+/**
+ * @brief A message wrapped once in its column, whose lines are rewrapped only where they would
+ * clip against the display.
+ *
+ * A line is in the middle band while it fits inside the display as wide as the column, `inset`
+ * from its edge. Those lines always show as wrapped in the column, so that what is read there
+ * never moves. Only the text of the lines above and below that band is rewrapped, row by row as
+ * wide as the display is where each row is: above it back from the band's first word, below it
+ * on from the word after its last line. A line changes from one to the other as it crosses the
+ * band's edge, decided by where the card is, so that the same scroll offset always shows the
+ * same rows.
+ */
+typedef struct NotificationTextWrap {
+  /** The message. */
+  NotificationText text;
+  /** Where its lines run. */
+  GRangeHorizontal column;
+  /** How far inside the display's edge rows run. */
+  uint8_t inset;
+  /** Where its first line's top is on screen when the card is at rest. */
+  int16_t first_top;
+  /** Where text stops showing at the top of the screen, beneath the status bar. */
+  int16_t visible_top;
+  /** Its height as laid out at the end of scrolling, which the card's height holds. */
+  int16_t height;
+  /** Number of lines wrapped in the column. */
+  uint16_t num_lines;
+  /** Where each of those lines starts. */
+  uint16_t *line_starts;
+  /** The layout last drawn. */
+  NotificationTextWrapLayout layout;
+} NotificationTextWrap;
+
+/**
+ * @brief Copy a message and wrap it in its column.
+ * @return false if out of memory.
+ */
+bool notification_text_wrap_init(NotificationTextWrap *wrap, GContext *ctx, const char *str,
+                                 GFont font, int16_t line_spacing_delta, GTextAlignment alignment,
+                                 GRangeHorizontal column, uint8_t inset);
+
+/** @brief Free a wrapped message. */
+void notification_text_wrap_deinit(NotificationTextWrap *wrap);
+
+/**
+ * @brief Whether a line whose top is at `top` on screen is in the middle band: inside the display
+ * as wide as the column.
+ */
+bool notification_text_wrap_in_band(const NotificationTextWrap *wrap, int16_t top);
+
+/**
+ * @brief The lines in the middle band at a scroll offset.
+ * @param[out] first The first line in it, or the first line below it if none is.
+ * @param[out] below The first line below it.
+ */
+void notification_text_wrap_band(const NotificationTextWrap *wrap, int16_t scroll, uint16_t *first,
+                                 uint16_t *below);
+
+/** @brief The message's height laid out at a scroll offset, without keeping that layout. */
+int16_t notification_text_wrap_measure(NotificationTextWrap *wrap, GContext *ctx, int16_t scroll);
+
+/**
+ * @brief Place the message on its card and find its height: the least that holds it as laid out
+ * where a card that tall ends.
+ * @return The message's height.
+ */
+int16_t notification_text_wrap_lay_out(NotificationTextWrap *wrap, GContext *ctx,
+                                       const NotificationTextFitPlace *place);
+
+/** @brief Lay the message out at a scroll offset, unless it already is. */
+const NotificationTextWrapLayout *notification_text_wrap_layout(NotificationTextWrap *wrap,
+                                                                GContext *ctx, int16_t scroll);
+
+/**
+ * @brief Draw the message as laid out at a scroll offset.
+ * @param origin Where its first line is in the drawing box.
+ */
+void notification_text_wrap_draw(NotificationTextWrap *wrap, GContext *ctx, GPoint origin,
+                                 int16_t scroll);
 
 /** @} */
 #endif
