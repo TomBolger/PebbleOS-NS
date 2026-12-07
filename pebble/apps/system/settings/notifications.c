@@ -32,6 +32,9 @@ typedef struct {
 enum NotificationsItem {
   NotificationsItemFilter,
   NotificationsItemTextSize,
+#if PBL_ROUND
+  NotificationsItemWordWrap,
+#endif
   NotificationsItemWindowTimeout,
 #if PBL_BW
   NotificationsItemDesignStyle,
@@ -430,6 +433,15 @@ static void prv_draw_row_cb(SettingsCallbacks *context, GContext *ctx, const Lay
       title = pbl_i18n_noop("Text Size");
       subtitle = s_text_size_names[prv_text_size_get_selection_index()];
       break;
+#if PBL_ROUND
+    case NotificationsItemWordWrap:
+      /// Notification settings item: rewrap the lines of a long message that would clip against
+      /// the round display's top or bottom, keeping the lines read in the middle as they are
+      title = pbl_i18n_noop("Word Wrap");
+      subtitle = alerts_preferences_get_notification_word_wrap() ? pbl_i18n_noop("On")
+                                                                 : pbl_i18n_noop("Off");
+      break;
+#endif
     case NotificationsItemWindowTimeout: {
       /// String within Settings->Notifications that describes the window timeout setting
       title = pbl_i18n_noop("Timeout");
@@ -518,6 +530,12 @@ static void prv_select_click_cb(SettingsCallbacks *context, uint16_t row) {
     case NotificationsItemTextSize:
       prv_text_size_menu_push(data);
       break;
+#if PBL_ROUND
+    case NotificationsItemWordWrap:
+      alerts_preferences_set_notification_word_wrap(
+          !alerts_preferences_get_notification_word_wrap());
+      break;
+#endif
     case NotificationsItemWindowTimeout:
       prv_window_timeout_menu_push(data);
       break;
