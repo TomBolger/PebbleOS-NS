@@ -38,7 +38,7 @@
 // Footer -> Location
 
 #define LAYOUT_MAX_HEIGHT 2500
-#define CARD_MARGIN       PBL_IF_ROUND_ELSE(30, 10)
+#define CARD_MARGIN       PBL_IF_ROUND_ELSE(20, 10)
 //! Inset of the card text from the round display edge
 #define CARD_TEXT_FLOW_INSET 8
 //! Space between the banner and the header
