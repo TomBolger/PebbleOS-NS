@@ -5,6 +5,8 @@
 #include <pbl/util/size.h>
 
 #include <applib/ui/action_menu_layer.h>
+#include <applib/ui/animation_interpolate.h>
+#include <applib/ui/animation_private.h>
 #include <applib/ui/menu_layer.h>
 #include <applib/ui/menu_layer_private.h>
 #include <applib/ui/property_animation.h>
@@ -12,6 +14,7 @@
 #include <applib/ui/recognizer/recognizer_list.h>
 #include <applib/ui/recognizer/recognizer_manager.h>
 #include <applib/ui/recognizer/touch_nav.h>
+#include <applib/ui/scroll_layer_private.h>
 #include <clar.h>
 #include <fake_rtc.h>
 #include <pebble_asserts.h>
@@ -189,6 +192,19 @@ void content_indicator_set_content_available(ContentIndicator *content_indicator
 void content_indicator_draw_arrow(GContext *ctx, const GRect *rect,
                                   ContentIndicatorDirection direction, GColor foreground,
                                   GColor background, GAlign alignment) {
+}
+
+// The animation stub keeps an animation's implementation and handlers, so that a test can run it
+bool animation_set_implementation(Animation *animation,
+                                  const AnimationImplementation *implementation) {
+  ((AnimationPrivate *)animation)->implementation = implementation;
+  return true;
+}
+
+bool animation_set_handlers(Animation *animation, AnimationHandlers handlers, void *context) {
+  ((AnimationPrivate *)animation)->handlers = handlers;
+  ((AnimationPrivate *)animation)->context = context;
+  return true;
 }
 
 // Observation
@@ -535,4 +551,247 @@ void test_action_menu_layer__glyph_grid_touch_dispatch_reaches_bottom_row(void) 
   cl_assert_equal_i(s_select_count, 0);
 #endif
   action_menu_layer_deinit(&s_aml);
+}
+
+// Dragging a plain action menu, as on rectangular displays
+////////////////////////
+
+#if PBL_RECT
+static ActionMenuItem s_long_items[12];
+
+static void prv_init_aml_with_items(int num_items) {
+  s_aml = (ActionMenuLayer){};
+  action_menu_layer_init(&s_aml, &GRect(0, 0, 144, 168));
+  layer_add_child(&s_root_layer, &s_aml.layer);
+  for (int i = 0; i < PBL_ARRAY_SIZE(s_long_items); ++i) {
+    s_long_items[i] = (ActionMenuItem){.label = "Item", .is_leaf = 1};
+  }
+  action_menu_layer_set_callbacks(&s_aml,
+                                  (ActionMenuLayerCallbacks){
+                                    .select = prv_record_select,
+                                    .selection_changed = prv_record_selection_changed,
+                                  },
+                                  nullptr);
+  action_menu_layer_set_items(&s_aml, s_long_items, num_items, 0, 0);
+  prv_reset_counters();
+}
+
+static const TouchNavWidgetOps *prv_ops(void) {
+  return s_aml.menu_layer.touch_nav_node.ops;
+}
+
+static int16_t prv_offset(void) {
+  return scroll_layer_get_content_offset(&s_aml.menu_layer.scroll_layer).y;
+}
+
+static int16_t prv_frame_h(void) {
+  return s_aml.menu_layer.scroll_layer.layer.frame.size.h;
+}
+
+//! The highlight is on a row wholly in sight, \a edge 1 at the bottom or -1 at the top of the menu
+static void prv_assert_highlight_at(int edge) {
+  const MenuCellSpan selection = s_aml.menu_layer.selection;
+  const int16_t top = selection.y + prv_offset();
+  const int16_t bottom = top + selection.h;
+  cl_assert(top >= 0);
+  cl_assert(bottom <= prv_frame_h());
+  // Nearer the edge than a row and its gap
+  if (edge < 0) {
+    cl_assert(top < 30);
+  } else if (edge > 0) {
+    cl_assert(bottom > prv_frame_h() - 30);
+  }
+}
+
+static GPoint prv_base(void) {
+  prv_ops()->pan_started(&s_aml.menu_layer);
+  return prv_ops()->get_base_offset(&s_aml.menu_layer);
+}
+
+//! Runs the rows' settle to its end, checking its frames head for where it ends
+static void prv_finish_settle(void) {
+  Animation *settle = s_aml.touch.settle;
+  cl_assert(settle);
+  AnimationPrivate *animation = (AnimationPrivate *)settle;
+  animation->implementation->update(settle, ANIMATION_NORMALIZED_MAX / 2);
+  animation->handlers.stopped(settle, true, animation->context);
+  cl_assert(!s_aml.touch.settle);
+  free(settle);
+}
+
+static void prv_dispatch(TouchEventType type, int16_t x, int16_t y) {
+  const TouchEvent event = {.type = type, .x = x, .y = y};
+  touch_nav_dispatch(&event, &s_touch_nav_state);
+  fake_rtc_increment_ticks(PBL_TICK_HZ / 50);
+}
+#endif
+
+void test_action_menu_layer__drag_does_nothing_when_the_menu_fits(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(3);
+  const GPoint base = prv_base();
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -60));
+  cl_assert_equal_i(prv_offset(), base.y);
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, 60));
+  cl_assert_equal_i(prv_offset(), base.y);
+  prv_ops()->pan_snap(&s_aml.menu_layer, base, GPoint(0, 60), GPoint(0, 2000));
+  cl_assert_equal_i(prv_offset(), base.y);
+  cl_assert(!s_aml.touch.settle);
+  cl_assert_equal_i(s_aml.selected_index, 0);
+  cl_assert_equal_i(s_selection_changed_count, 0);
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__drag_moves_the_rows_with_the_finger(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  // Up moves the rows up, 1:1
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -4));
+  cl_assert_equal_i(prv_offset(), base.y - 4);
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -50));
+  cl_assert_equal_i(prv_offset(), base.y - 50);
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -20));
+  cl_assert_equal_i(prv_offset(), base.y - 20);
+  // Down past the top they rubber-band, as touch lists do
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, 40));
+  cl_assert(prv_offset() > 0);
+  cl_assert(prv_offset() < 40);
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__highlight_sticks_at_the_top(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  // Moved up, the highlight's row would leave the menu: the highlight stays at the top, on the
+  // row under it there
+  for (int dy = -20; dy >= -150; dy -= 10) {
+    prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, dy));
+    prv_assert_highlight_at(-1);
+  }
+  cl_assert(s_aml.selected_index >= 4);
+  // Back where it began, it is on its own row again
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, 0));
+  cl_assert_equal_i(s_aml.selected_index, 0);
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__highlight_sticks_at_the_bottom(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  prv_set_selected_index(&s_aml, 11, false);
+  prv_reset_counters();
+  const GPoint base = prv_base();
+  for (int dy = 20; dy <= 150; dy += 10) {
+    prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, dy));
+    prv_assert_highlight_at(1);
+  }
+  cl_assert(s_aml.selected_index <= 7);
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__release_settles_rows_where_buttons_leave_them(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -47));
+  prv_ops()->pan_snap(&s_aml.menu_layer, base, GPoint(0, -47), GPointZero);
+  // A Moook, nothing done
+  cl_assert(s_aml.touch.settle);
+  cl_assert(!s_aml.touch.settle_coasts);
+  const uint32_t duration = animation_get_duration(s_aml.touch.settle, false, false);
+  cl_assert(duration == interpolate_moook_duration() ||
+            duration == interpolate_moook_out_duration());
+  prv_finish_settle();
+  cl_assert_equal_i(s_select_count, 0);
+  // The row in the middle is in the middle, as Up and Down leave it
+  MenuCellSpan middle;
+  cl_assert(menu_layer_touch_find_cell_at_content_y(&s_aml.menu_layer,
+                                                    prv_frame_h() / 2 - prv_offset(), &middle));
+  cl_assert_equal_i(prv_offset(), prv_frame_h() / 2 - middle.y - middle.h / 2);
+  // The highlight is on a row in sight
+  prv_assert_highlight_at(0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__release_past_the_top_settles_back(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, 40));
+  prv_ops()->pan_snap(&s_aml.menu_layer, base, GPoint(0, 40), GPoint(0, 2000));
+  cl_assert(!s_aml.touch.settle_coasts);
+  prv_finish_settle();
+  cl_assert_equal_i(prv_offset(), 0);
+  cl_assert_equal_i(s_aml.selected_index, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__flick_carries_the_rows_on(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  prv_ops()->pan_update(&s_aml.menu_layer, base, GPoint(0, -20));
+  prv_ops()->pan_snap(&s_aml.menu_layer, base, GPoint(0, -20), GPoint(0, -1000));
+  cl_assert(s_aml.touch.settle_coasts);
+  cl_assert(s_aml.touch.settle_to < base.y - 20 - 100);
+  const uint32_t duration = animation_get_duration(s_aml.touch.settle, false, false);
+  cl_assert(duration >= TOUCH_FLING_MIN_DURATION_MS && duration <= TOUCH_FLING_MAX_DURATION_MS);
+  prv_finish_settle();
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__touchdown_stops_a_settle_and_its_tap_does_nothing(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  const GPoint base = prv_base();
+  prv_ops()->pan_snap(&s_aml.menu_layer, base, GPoint(0, -20), GPoint(0, -1000));
+  cl_assert(s_aml.touch.settle);
+  Animation *coast = s_aml.touch.settle;
+  prv_ops()->touchdown(&s_aml.menu_layer);
+  cl_assert(s_aml.touch.settle != coast);
+  prv_ops()->tap(&s_aml.menu_layer, prv_tap_point_for_row(&s_aml.menu_layer, 1));
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
+}
+
+void test_action_menu_layer__a_tap_activates_and_a_drag_does_not(void) {
+#if PBL_RECT
+  prv_init_aml_with_items(12);
+  // Under the drag threshold, the finger taps the row
+  GPoint point = prv_tap_point_for_row(&s_aml.menu_layer, 2);
+  point.y += 9;
+  prv_dispatch(TouchEvent_Touchdown, point.x, point.y);
+  prv_dispatch(TouchEvent_PositionUpdate, point.x, point.y - 6);
+  prv_dispatch(TouchEvent_Liftoff, point.x, point.y - 6);
+  cl_assert_equal_i(s_select_count, 1);
+  cl_assert(s_last_selected_item == &s_long_items[2]);
+  cl_assert_equal_i(prv_offset(), 0);
+
+  // Past it, the rows move and nothing is done
+  prv_reset_counters();
+  fake_rtc_increment_ticks(PBL_TICK_HZ);
+  prv_dispatch(TouchEvent_Touchdown, point.x, point.y + 60);
+  for (int dy = 10; dy <= 60; dy += 10) {
+    prv_dispatch(TouchEvent_PositionUpdate, point.x, point.y + 60 - dy);
+  }
+  cl_assert(prv_offset() < 0);
+  prv_dispatch(TouchEvent_Liftoff, point.x, point.y);
+  cl_assert_equal_i(s_select_count, 0);
+  action_menu_layer_deinit(&s_aml);
+#endif
 }

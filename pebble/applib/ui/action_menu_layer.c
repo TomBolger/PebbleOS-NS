@@ -15,6 +15,7 @@
 #include <applib/graphics/text.h>
 #include <applib/platform.h>
 #include <applib/ui/animation.h>
+#include <applib/ui/animation_interpolate.h>
 #include <applib/ui/menu_layer.h>
 #include <applib/ui/menu_layer_private.h>
 #include <applib/ui/property_animation.h>
@@ -33,6 +34,9 @@
 #define GLYPH_PAGE_SWIPE_MIN     24
 #define GLYPH_PAGE_SETTLE_MIN_MS 80
 #define GLYPH_PAGE_SETTLE_MAX_MS 160
+//! Rows settling further than this after a finger lifts take a Moook's lead in; nearer, they cut
+//! straight to the end
+#define SETTLE_MOOOK_IN_PX 24
 
 // The enlarged glyph grid needs a color framebuffer and a large display.
 #if !defined(CONFIG_RECOVERY_FW) && CONFIG_SCREEN_COLOR_DEPTH_BITS == 8 && PBL_DISPLAY_WIDTH >= 200
@@ -737,8 +741,19 @@ PBL_T_STATIC void prv_set_selected_index(ActionMenuLayer *aml, int new_selected_
   prv_set_selected_index_with_align(aml, new_selected_index, MenuRowAlignCenter, animated);
 }
 
+//! The rows stop where they are, if a finger moved them
+static void prv_touch_stop(ActionMenuLayer *aml) {
+  Animation *settle = aml->touch.settle;
+  aml->touch.settle = nullptr;
+  aml->touch.dragging = false;
+  if (settle) {
+    animation_unschedule(settle);
+  }
+}
+
 static void prv_scroll_handler(ClickRecognizerRef recognizer, void *context) {
   ActionMenuLayer *aml = context;
+  prv_touch_stop(aml);
   const bool up = (click_recognizer_get_button_id(recognizer) == BUTTON_ID_UP);
   const int new_idx = aml->selected_index + (up ? -1 : 1);
   prv_set_selected_index(aml, new_idx, true /* animated */);
@@ -826,12 +841,203 @@ static void prv_touch_tap(void *widget, GPoint point_on_screen) {
   prv_activate_selection(aml);
 }
 
+//! A plain menu's highlight follows a finger moving its rows, as on rectangular displays.
+//! Carousels and the round glyph grid keep their own touch.
+static bool prv_touch_follows(ActionMenuLayer *aml) {
+  return !aml->menu_layer.center_focused && !prv_is_honeycomb(aml);
+}
+
+static int16_t prv_touch_min_y(MenuLayer *menu) {
+  const int16_t frame_h = menu->scroll_layer.layer.frame.size.h;
+  const int16_t content_h = scroll_layer_get_content_size(&menu->scroll_layer).h;
+  return PBL_MIN((int16_t)(frame_h - content_h), (int16_t)0);
+}
+
+//! The first row from content \a y on in \a direction, 1 down or -1 up, wholly past it
+static bool prv_touch_find_row(MenuLayer *menu, int16_t y, int direction, MenuCellSpan *span) {
+  const int16_t frame_h = menu->scroll_layer.layer.frame.size.h;
+  int16_t at = (direction > 0) ? y : (int16_t)(y - 1);
+  while (PBL_ABS(at - y) < frame_h) {
+    if (!menu_layer_touch_find_cell_at_content_y(menu, at, span)) {
+      at += direction;
+    } else if ((direction > 0) ? (span->y >= y) : (span->y + span->h <= y)) {
+      return true;
+    } else {
+      at = (direction > 0) ? (int16_t)(span->y + span->h) : (int16_t)(span->y - 1);
+    }
+  }
+  return false;
+}
+
+//! The highlight stays on its row as the rows move, until that row would leave the menu: then it
+//! stays at the edge it would cross, on the first row wholly in sight there
+static void prv_touch_follow(ActionMenuLayer *aml) {
+  MenuLayer *menu = &aml->menu_layer;
+  const int16_t frame_h = menu->scroll_layer.layer.frame.size.h;
+  const int16_t top = -scroll_layer_get_content_offset(&menu->scroll_layer).y;
+  MenuCellSpan span;
+  bool found;
+  if (aml->touch.anchor_y < top) {
+    found = prv_touch_find_row(menu, top, 1, &span);
+  } else if (aml->touch.anchor_y + aml->touch.anchor_h > top + frame_h) {
+    found = prv_touch_find_row(menu, top + frame_h, -1, &span);
+  } else {
+    found = menu_layer_touch_find_cell_at_content_y(
+        menu, aml->touch.anchor_y + (aml->touch.anchor_h / 2), &span);
+  }
+  if (!found) {
+    return;
+  }
+  int index = span.index.row;
+  if (index >= aml->num_items) {
+    const int short_row = index - aml->num_items;
+    const int base = prv_short_row_start(aml, short_row);
+    const int count = PBL_MIN(aml->num_short_items, prv_short_row_start(aml, short_row + 1)) - base;
+    index = aml->num_items + base + PBL_MIN(aml->touch.column, count - 1);
+  }
+  if (index != aml->selected_index) {
+    prv_set_selected_index_with_align(aml, index, MenuRowAlignNone, false);
+  }
+}
+
+//! Where the rows come to rest from offset \a y: lined up as Up and Down leave them, with the row
+//! nearest the middle in the middle or at an end, whichever is nearest
+static int16_t prv_touch_rest_y(ActionMenuLayer *aml, int32_t y) {
+  MenuLayer *menu = &aml->menu_layer;
+  const int16_t frame_h = menu->scroll_layer.layer.frame.size.h;
+  const int16_t min_y = prv_touch_min_y(menu);
+  const int16_t clamped = PBL_CLAMP(y, min_y, 0);
+  const int16_t middle = (frame_h / 2) - clamped;
+  MenuCellSpan span;
+  int16_t rest = clamped;
+  for (int16_t d = 0; d < frame_h / 2; d++) {
+    if (menu_layer_touch_find_cell_at_content_y(menu, middle + d, &span) ||
+        menu_layer_touch_find_cell_at_content_y(menu, middle - d, &span)) {
+      rest = PBL_CLAMP((frame_h / 2) - span.y - (span.h / 2), min_y, 0);
+      break;
+    }
+  }
+  // The ends are where Up and Down leave the rows too, nearer at times
+  if (PBL_ABS(clamped) < PBL_ABS(clamped - rest)) {
+    rest = 0;
+  }
+  if (PBL_ABS(clamped - min_y) < PBL_ABS(clamped - rest)) {
+    rest = min_y;
+  }
+  return rest;
+}
+
+//! \a p of the way as the rows settle: coasting on, decelerating from the finger's speed, as
+//! touch lists do, or in a Moook
+static int16_t prv_touch_settle_value(ActionMenuLayer *aml, int32_t p) {
+  const int32_t from = aml->touch.settle_from;
+  const int32_t to = aml->touch.settle_to;
+  if (aml->touch.settle_coasts) {
+    const int64_t left = ANIMATION_NORMALIZED_MAX - p;
+    const int64_t eased =
+        ANIMATION_NORMALIZED_MAX -
+        ((left * left * left) / ((int64_t)ANIMATION_NORMALIZED_MAX * ANIMATION_NORMALIZED_MAX));
+    return (int16_t)(from + (((int64_t)(to - from) * eased) / ANIMATION_NORMALIZED_MAX));
+  }
+  return (int16_t)(aml->touch.settle_moooks_in
+                       ? interpolate_moook(p, from, to)
+                       : interpolate_moook_out(p, from, to, 0, true /* bounce_back */));
+}
+
+static void prv_touch_settle_update(Animation *animation, const AnimationProgress p) {
+  ActionMenuLayer *aml = animation_get_context(animation);
+  scroll_layer_touch_set_content_offset_overscrolled(&aml->menu_layer.scroll_layer,
+                                                     prv_touch_settle_value(aml, p));
+  prv_touch_follow(aml);
+}
+
+static void prv_touch_settle_stopped(Animation *animation, bool finished, void *context) {
+  ActionMenuLayer *aml = context;
+  if (animation != aml->touch.settle) {
+    return;
+  }
+  aml->touch.settle = nullptr;
+  scroll_layer_set_content_offset(&aml->menu_layer.scroll_layer, GPoint(0, aml->touch.settle_to),
+                                  false);
+  prv_touch_follow(aml);
+}
+
+//! The rows come to rest from where they are, carried on by \a velocity, theirs in px/s
+static void prv_touch_settle(ActionMenuLayer *aml, int32_t velocity) {
+  prv_touch_stop(aml);
+  MenuLayer *menu = &aml->menu_layer;
+  const int16_t from = scroll_layer_get_content_offset(&menu->scroll_layer).y;
+  const int32_t v =
+      PBL_CLAMP(velocity, -TOUCH_FLING_MAX_VELOCITY_PX_S, TOUCH_FLING_MAX_VELOCITY_PX_S);
+  // Pulled past an end, they go back to it
+  const bool coast = (from >= prv_touch_min_y(menu)) && (from <= 0) &&
+                     (PBL_ABS(v) >= TOUCH_FLING_MIN_VELOCITY_PX_S);
+  const int16_t to = prv_touch_rest_y(aml, from + (coast ? (v * TOUCH_FLING_TAU_MS / 1000) : 0));
+  aml->touch.settle_from = from;
+  aml->touch.settle_to = to;
+  const int32_t distance = PBL_ABS(to - from);
+  aml->touch.settle_coasts = coast && (distance >= TOUCH_FLING_MIN_DISTANCE_PX);
+  aml->touch.settle_moooks_in = distance > SETTLE_MOOOK_IN_PX;
+  const uint32_t duration =
+      aml->touch.settle_coasts
+          ? (uint32_t)PBL_CLAMP((3000 * distance) / PBL_ABS(v), TOUCH_FLING_MIN_DURATION_MS,
+                                TOUCH_FLING_MAX_DURATION_MS)
+          : (aml->touch.settle_moooks_in ? interpolate_moook_duration()
+                                         : interpolate_moook_out_duration());
+  Animation *settle = (distance > 0) ? animation_create() : nullptr;
+  if (settle) {
+    static const AnimationImplementation s_implementation = {
+      .update = prv_touch_settle_update,
+    };
+    aml->touch.settle = settle;
+    animation_set_implementation(settle, &s_implementation);
+    animation_set_duration(settle, duration);
+    animation_set_curve(settle, AnimationCurveLinear);
+    animation_set_handlers(settle, (AnimationHandlers){.stopped = prv_touch_settle_stopped}, aml);
+    if (animation_schedule(settle)) {
+      return;
+    }
+    aml->touch.settle = nullptr;
+    animation_destroy(settle);
+  }
+  // Already at rest, or no animation: rest at once
+  scroll_layer_set_content_offset(&menu->scroll_layer, GPoint(0, to), false);
+  prv_touch_follow(aml);
+}
+
+//! A finger takes the rows from where they are, if they don't all fit
+static void prv_touch_drag_start(ActionMenuLayer *aml) {
+  prv_touch_stop(aml);
+  MenuLayer *menu = &aml->menu_layer;
+  const int16_t frame_h = menu->scroll_layer.layer.frame.size.h;
+  aml->touch.dragging = scroll_layer_get_content_size(&menu->scroll_layer).h > frame_h;
+  aml->touch.anchor_y = menu->selection.y;
+  aml->touch.anchor_h = menu->selection.h;
+  aml->touch.column = 0;
+  if (aml->selected_index >= aml->num_items) {
+    const int short_row = prv_get_menu_layer_row(aml, aml->selected_index) - aml->num_items;
+    aml->touch.column = aml->selected_index - aml->num_items - prv_short_row_start(aml, short_row);
+  }
+}
+
 static void prv_touch_down(void *widget) {
-  menu_layer_touch_handle_touchdown(widget);
+  MenuLayer *menu = widget;
+  ActionMenuLayer *aml = menu->callback_context;
+  menu_layer_touch_handle_touchdown(menu);
+  if (aml->touch.settle) {
+    // A finger stops rows still moving, as on other touch lists: they settle from where they are,
+    // and the tap it may become is a stop, not a pick
+    prv_touch_settle(aml, 0);
+    menu->touch_tap_swallow = true;
+  }
 }
 
 static void prv_touch_pan_started(void *widget) {
+  MenuLayer *menu = widget;
   menu_layer_touch_get_default_ops()->pan_started(widget);
+  if (prv_touch_follows(menu->callback_context)) {
+    prv_touch_drag_start(menu->callback_context);
+  }
 }
 
 static GPointReturn prv_touch_get_base(void *widget) {
@@ -840,7 +1046,14 @@ static GPointReturn prv_touch_get_base(void *widget) {
 
 static void prv_touch_pan_update(void *widget, GPoint base, GPoint delta) {
   MenuLayer *menu = widget;
-  if (!prv_is_honeycomb(menu->callback_context)) {
+  ActionMenuLayer *aml = menu->callback_context;
+  if (prv_touch_follows(aml)) {
+    // The rows follow the finger 1:1 and rubber-band at their ends; rows that fit don't move
+    if (aml->touch.dragging) {
+      menu_layer_touch_handle_pan_update(menu, base, delta);
+      prv_touch_follow(aml);
+    }
+  } else if (!prv_is_honeycomb(aml)) {
     menu_layer_touch_handle_pan_update(menu, base, delta);
   } else {
     // Follow the finger, with at most one page traversed per gesture.
@@ -853,6 +1066,14 @@ static void prv_touch_pan_update(void *widget, GPoint base, GPoint delta) {
 static void prv_touch_pan_snap(void *widget, GPoint base, GPoint delta, GPoint velocity) {
   MenuLayer *menu = widget;
   ActionMenuLayer *aml = menu->callback_context;
+  if (prv_touch_follows(aml)) {
+    // The finger lifts: the rows settle, nothing is done
+    if (aml->touch.dragging) {
+      prv_touch_pan_update(widget, base, delta);
+      prv_touch_settle(aml, velocity.y);
+    }
+    return;
+  }
   if (!prv_is_honeycomb(aml)) {
     menu_layer_touch_handle_snap(menu, base, delta, velocity);
     return;
@@ -882,6 +1103,12 @@ static void prv_touch_pan_snap(void *widget, GPoint base, GPoint delta, GPoint v
 static void prv_touch_pan_cancel(void *widget) {
   MenuLayer *menu = widget;
   ActionMenuLayer *aml = menu->callback_context;
+  if (prv_touch_follows(aml)) {
+    if (aml->touch.dragging) {
+      prv_touch_settle(aml, 0);
+    }
+    return;
+  }
   if (prv_is_honeycomb(aml)) {
     if (aml->num_short_items) {
       prv_set_selected_index(aml, aml->selected_index, false);
@@ -1120,6 +1347,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 
 static void prv_update_aml_cache(ActionMenuLayer *aml, int selected_index) {
   prv_unschedule_item_animation(aml);
+  prv_touch_stop(aml);
 #if GLYPH_GRID_SUPPORTED
   aml->layout_cache.font = prv_is_glyph_grid(aml) ? fonts_get_system_font(FONT_KEY_GOTHIC_28_EMOJI)
                                                   : prv_get_item_font(aml);
@@ -1238,6 +1466,7 @@ void action_menu_layer_deinit(ActionMenuLayer *aml) {
   }
 
   prv_unschedule_item_animation(aml);
+  prv_touch_stop(aml);
 
 #ifndef CONFIG_RECOVERY_FW
   gbitmap_deinit(&aml->item_animation.fade_top);

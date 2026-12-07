@@ -36,6 +36,22 @@ typedef struct {
   GBitmap fade_bottom;
 } ActionMenuItemAnimation;
 
+//! A plain action menu's rows moved by a finger, and settling after it lifts. Declared without
+//! CONFIG_TOUCH so that the size of an ActionMenuLayer is the same on every board.
+typedef struct {
+  struct Animation *settle;
+  //! Where the highlight's row was in the content as the drag began
+  int16_t anchor_y;
+  int16_t anchor_h;
+  //! The column it keeps in rows of short items
+  int16_t column;
+  int16_t settle_from;
+  int16_t settle_to;
+  bool dragging : 1;
+  bool settle_coasts : 1;
+  bool settle_moooks_in : 1;
+} ActionMenuLayerTouch;
+
 typedef struct {
   Layer layer;
   MenuLayer menu_layer;
@@ -58,6 +74,8 @@ typedef struct {
   //! @internal
   PreferredContentSize content_size;
   void *context;
+  //! @internal
+  ActionMenuLayerTouch touch;
 } ActionMenuLayer;
 
 ActionMenuLayer *action_menu_layer_create(GRect frame);
