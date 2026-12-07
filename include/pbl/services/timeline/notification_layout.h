@@ -160,6 +160,8 @@ typedef struct {
 #else
   /** The message wrapped so that its last lines fit inside the display, once measured. */
   struct NotificationTextFit *text_fit;
+  /** With Word Wrap on, the message of a card that scrolls, rewrapped where it would clip. */
+  struct NotificationTextWrap *text_wrap;
 #endif
 #endif
 } NotificationLayout;

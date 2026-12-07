@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <pbl/kernel/assert.h>
 #include <pbl/services/timeline/notification_layout.h>
@@ -81,6 +82,12 @@ bool alerts_preferences_get_notification_vibe_delay(void) {
 
 PreferredContentSize alerts_preferences_get_notification_content_size(void) {
   return NotificationContentSizeSystem;
+}
+
+static bool s_word_wrap;
+
+bool alerts_preferences_get_notification_word_wrap(void) {
+  return s_word_wrap;
 }
 
 int16_t interpolate_int16(int32_t normalized, int16_t from, int16_t to) {
@@ -303,6 +310,7 @@ void test_notification_window__initialize(void) {
   attribute_list_destroy_list(&s_test_data.statics.attr_list);
   s_test_data = (NotificationWindowTestData){};
   s_notification_status_bar_style = NotificationStatusBarStyle_Default;
+  s_word_wrap = false;
   // Reset the notification window so each test gets a fresh prv_init_notification_window
   // call with the correct status-bar style.  Without this, s_in_use=true from a previous
   // test (e.g. big_bold setting LargeBold mode) would prevent re-initialization and leave
@@ -1024,6 +1032,64 @@ void test_notification_window__word_wrap_stable_middle(void) {
     }
     notification_text_wrap_deinit(&wrap);
   }
+#endif
+}
+
+#if PBL_ROUND
+//! Renders a notification with Word Wrap off and on, and checks that both look the same
+static void prv_check_word_wrap_unchanged(unsigned int num_down_scrolls) {
+  s_word_wrap = false;
+  prv_prepare_canvas_and_render_notification_windows(num_down_scrolls);
+  const GBitmap *bitmap = &fake_graphics_context_get_context()->dest_bitmap;
+  const size_t size = bitmap->row_size_bytes * bitmap->bounds.size.h;
+  uint8_t *off = malloc(size);
+  memcpy(off, bitmap->addr, size);
+  s_word_wrap = true;
+  prv_prepare_canvas_and_render_notification_windows(num_down_scrolls);
+  bitmap = &fake_graphics_context_get_context()->dest_bitmap;
+  cl_assert_equal_i(bitmap->row_size_bytes * bitmap->bounds.size.h, size);
+  cl_assert(memcmp(off, bitmap->addr, size) == 0);
+  free(off);
+}
+#endif
+
+// A message that fits without scrolling looks as it does with Word Wrap off
+void test_notification_window__word_wrap_short_unchanged(void) {
+#if PBL_ROUND
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_FACEBOOK_MESSENGER,
+    .title = "Henry Levak",
+    .body = "Nu, Shara. Where are my designs, blat?",
+    .show_notification_timestamp = true,
+    .timestamp = "Just now",
+    .background_color = GColorPictonBlue,
+  };
+  prv_check_word_wrap_unchanged(0);
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_GOOGLE_INBOX,
+    .title = "Henry Levak",
+    .subtitle = "Lunch",
+    .body = "Running a bit late, be there in ten.",
+    .background_color = GColorRed,
+  };
+  prv_check_word_wrap_unchanged(1);
+#endif
+}
+
+// A long message with Word Wrap on, scrolled down to its end
+void test_notification_window__word_wrap_long_body(void) {
+#if PBL_ROUND
+  s_word_wrap = true;
+  s_test_data = (NotificationWindowTestData){
+    .icon_id = TIMELINE_RESOURCE_NOTIFICATION_FACEBOOK_MESSENGER,
+    .title = "Alex Morgan",
+    .body = s_long_body,
+    .show_notification_timestamp = true,
+    .timestamp = "Just now",
+    .background_color = GColorPictonBlue,
+  };
+  prv_prepare_canvas_and_render_notification_windows(9 /* num_down_scrolls */);
+  FAKE_GRAPHICS_CONTEXT_CHECK_DEST_BITMAP_FILE();
 #endif
 }
 

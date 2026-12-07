@@ -409,36 +409,80 @@ static void prv_fit_node_callback(GContext *ctx, const GRect *box,
                                   const GTextNodeDrawConfig *config, bool render, GSize *size_out,
                                   void *user_data) {
   NotificationLayout *layout = user_data;
-  NotificationTextFit *fit = prv_text_fit(layout, ctx, box);
-  if (fit && !render) {
+  NotificationTextWrap *wrap = layout->text_wrap;
+  NotificationTextFit *fit = wrap ? nullptr : prv_text_fit(layout, ctx, box);
+  int16_t height = 0;
+  if ((fit || wrap) && !render) {
     layout->body_box = *box;
-  } else if (fit) {
+  } else if (fit || wrap) {
     const GColor prev_text_color = ctx->draw_state.text_color;
     if (!gcolor_is_invisible(layout->body_text->color)) {
       ctx->draw_state.text_color = layout->body_text->color;
     }
-    notification_text_fit_draw(fit, ctx, box->origin);
+    if (wrap) {
+      notification_text_wrap_draw(wrap, ctx, box->origin, -layout->layout.layer.frame.origin.y);
+    } else {
+      notification_text_fit_draw(fit, ctx, box->origin);
+    }
     ctx->draw_state.text_color = prev_text_color;
   }
-  if (size_out) {
-    *size_out = (GSize){box->size.w, fit ? notification_text_fit_height(fit) : 0};
+  if (wrap) {
+    // Where the card is, its last rows can take more lines than at the end of scrolling: what
+    // follows the message follows them
+    height = render ? wrap->layout.height : wrap->height;
+  } else if (fit) {
+    height = notification_text_fit_height(fit);
   }
+  if (size_out) {
+    *size_out = (GSize){box->size.w, height};
+  }
+}
+
+//! With Word Wrap on, the message of a card that scrolls, wrapped in its column and rewrapped
+//! where it is scrolled to wherever it would clip, in place of the message fitted at the end
+static bool prv_text_wrap(NotificationLayout *layout, GContext *ctx,
+                          const NotificationTextFitPlace *place) {
+  const GTextNodeText *text = layout->body_text;
+  NotificationTextWrap *wrap = applib_zalloc(sizeof(NotificationTextWrap));
+  const GRangeHorizontal column = {layout->body_box.origin.x, layout->body_box.size.w};
+  if (!wrap ||
+      !notification_text_wrap_init(wrap, ctx, text->text, text->font, text->line_spacing_delta,
+                                   text->alignment, column, BODY_TEXT_INSET)) {
+    applib_free(wrap);
+    return false;
+  }
+  notification_text_wrap_lay_out(wrap, ctx, place);
+  notification_text_fit_deinit(layout->text_fit);
+  applib_free(layout->text_fit);
+  layout->text_fit = nullptr;
+  layout->text_wrap = wrap;
+  return true;
 }
 
 //! The card's height, with its message wrapped once so that its last lines fit inside the display
 //! where the card ends: snug above what follows it, which leaves room for the next card's peek.
+//! With Word Wrap on, a card that then scrolls is as tall as its message laid out where it ends.
 static int16_t prv_fit_card_height(NotificationLayout *layout, GContext *ctx, GSize view_size) {
   NotificationTextFit *fit = layout->text_fit;
+  NotificationTextWrap *wrap = layout->text_wrap;
   const GRect *box = &layout->body_box;
   const int16_t height = LAYOUT_TOP_BANNER_HEIGHT + view_size.h + CARD_BOTTOM_PADDING;
   const NotificationTextFitPlace place = {
     .card_top = prv_notif_status_bar_height(),
     .top = box->origin.y,
-    .after = height - (box->origin.y + notification_text_fit_height(fit)),
+    .after = height - (box->origin.y + (wrap ? wrap->height : notification_text_fit_height(fit))),
     .frame_h = LAYOUT_HEIGHT,
   };
+  if (wrap) {
+    return PBL_MAX(box->origin.y + wrap->height + place.after, LAYOUT_HEIGHT);
+  }
   const int16_t body_h = notification_text_fit_lay_out(fit, ctx, &place);
-  return PBL_MAX(box->origin.y + body_h + place.after, LAYOUT_HEIGHT);
+  const int16_t card_h = PBL_MAX(box->origin.y + body_h + place.after, LAYOUT_HEIGHT);
+  if ((card_h > LAYOUT_HEIGHT) && alerts_preferences_get_notification_word_wrap() &&
+      prv_text_wrap(layout, ctx, &place)) {
+    return PBL_MAX(box->origin.y + layout->text_wrap->height + place.after, LAYOUT_HEIGHT);
+  }
+  return card_h;
 }
 #endif
 
@@ -658,6 +702,11 @@ static void prv_destroy_view(NotificationLayout *layout) {
     applib_free(layout->text_fit);
     layout->text_fit = nullptr;
   }
+  if (layout->text_wrap) {
+    notification_text_wrap_deinit(layout->text_wrap);
+    applib_free(layout->text_wrap);
+    layout->text_wrap = nullptr;
+  }
 #endif
 #endif
   kino_layer_destroy(layout->detail_icon_layer);
@@ -870,7 +919,7 @@ static PBL_NOINLINE void prv_card_render_internal(NotificationLayout *layout, GC
   }
 #elif PBL_ROUND
   // Its message is wrapped for where the card ends, once, as it is measured
-  if (layout->text_fit) {
+  if (layout->text_fit || layout->text_wrap) {
     if (!render) {
       layout->view_size = (GSize){view_size.w, prv_fit_card_height(layout, ctx, view_size)};
     }
