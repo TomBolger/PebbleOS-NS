@@ -62,6 +62,7 @@ static const char *s_watch_only_notif_prefs[] = {
   "notifGroupByApp",
   "notifCollapsedSections",
   "notifOpenGroups",
+  "notifWordWrap",
   // Only a phone mirroring its shade answers it
   "notifSyncRequest",
 };

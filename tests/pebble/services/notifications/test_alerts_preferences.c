@@ -62,6 +62,7 @@ void test_alerts_preferences__initialize(void) {
   alerts_preferences_set_notification_grouping(true);
   alerts_preferences_set_notification_grouping_range(NotificationGroupingRange_Never);
   alerts_preferences_set_notification_group_by(NotificationGroupBy_App);
+  alerts_preferences_set_notification_word_wrap(false);
 #ifdef CONFIG_NOTIFICATION_MIRROR
   alerts_preferences_set_notification_open_groups(false);
 #endif
@@ -391,4 +392,17 @@ void test_alerts_preferences__open_groups_boot_forgets_closed_sections(void) {
   alerts_preferences_init();
   cl_assert_equal_i(alerts_preferences_get_notification_collapsed_sections(), 1 << 1);
 #endif
+}
+
+void test_alerts_preferences__word_wrap_off_until_set(void) {
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_word_wrap());
+
+  alerts_preferences_set_notification_word_wrap(true);
+  alerts_preferences_init();
+  cl_assert(alerts_preferences_get_notification_word_wrap());
+
+  alerts_preferences_set_notification_word_wrap(false);
+  alerts_preferences_init();
+  cl_assert(!alerts_preferences_get_notification_word_wrap());
 }

@@ -319,6 +319,25 @@ NotificationStatusBarStyle alerts_preferences_get_notification_status_bar_style(
  */
 void alerts_preferences_set_notification_status_bar_style(NotificationStatusBarStyle style);
 
+/**
+ * @brief Get whether a round notification's message rewraps where it would clip.
+ *
+ * Its lines inside the display as wide as its column keep their words; only the text of lines
+ * that would clip against the display's top or bottom is rewrapped to fit inside it.
+ *
+ * @return true if on.
+ */
+bool alerts_preferences_get_notification_word_wrap(void);
+
+/**
+ * @brief Set whether a round notification's message rewraps where it would clip.
+ *
+ * Stored on the watch only.
+ *
+ * @param enable true to turn it on.
+ */
+void alerts_preferences_set_notification_word_wrap(bool enable);
+
 /** @brief Notification content size value meaning "follow the system content size". */
 #define NotificationContentSizeSystem ((PreferredContentSize)NumPreferredContentSizes)
 

@@ -74,6 +74,10 @@ void PBL_WEAK alerts_preferences_forget_notification_folds(void) {
 }
 #endif
 
+bool PBL_WEAK alerts_preferences_get_notification_word_wrap(void) {
+  return false;
+}
+
 NotificationStatusBarStyle PBL_WEAK alerts_preferences_get_notification_status_bar_style(void) {
   return NotificationStatusBarStyle_Default;
 }
