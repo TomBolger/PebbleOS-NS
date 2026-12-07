@@ -37,7 +37,7 @@
 // Footer -> Location
 
 #define LAYOUT_MAX_HEIGHT 2500
-#define CARD_MARGIN       PBL_IF_ROUND_ELSE(30, 10)
+#define CARD_MARGIN       PBL_IF_ROUND_ELSE(20, 10)
 //! Space between the banner and the header
 #define CARD_HEADER_GAP 7
 // All paddings relate to padding above the object unless othersize noted
