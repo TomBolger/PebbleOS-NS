@@ -127,6 +127,25 @@ MenuRoundShape menu_round_morph(const MenuRoundShape *from, const MenuRoundShape
 int32_t menu_round_list_scroll(uint16_t selected, uint16_t count, int16_t row_h,
                                uint16_t edge_rows);
 
+//! Scroll position of such a list moved \a dy by a finger from \a from: 1:1 within its ends, and
+//! past them rubber-banded as touch lists are, following at half the finger's speed at first and no
+//! further than a sixth of \a frame_h. A list that fits, with \a max_scroll 0, doesn't move.
+int32_t menu_round_list_drag(int32_t from, int32_t dy, int32_t max_scroll, int16_t frame_h);
+
+//! Where such a list comes to rest from scroll position \a pos: lined up as Up and Down leave it,
+//! on the nearest row, within its ends
+int32_t menu_round_list_rest(int32_t pos, int32_t max_scroll, int16_t row_h);
+
+//! Where a highlight dragged with such a list is, from the middle, with the list at \a pos: on the
+//! row it was on, \a highlight_from from the middle, with the list at \a from, until that row goes
+//! further out than the first and last rows rest, \a edge_rows rows from the middle, where it stays
+int32_t menu_round_list_highlight_at(int32_t highlight_from, int32_t from, int32_t pos,
+                                     int16_t row_h, uint16_t edge_rows);
+
+//! The row of such a list under a highlight \a highlight_y from the middle, with the list at \a pos
+uint16_t menu_round_list_row_at(int32_t highlight_y, int32_t pos, int16_t row_h, uint16_t edge_rows,
+                                uint16_t count);
+
 //! A banner over a round list: the cap of a circle hanging into the top of the display
 typedef struct MenuRoundBanner {
   //! The middle of the circle

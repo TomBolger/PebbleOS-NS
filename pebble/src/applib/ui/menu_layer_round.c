@@ -350,6 +350,35 @@ int32_t menu_round_list_scroll(uint16_t selected, uint16_t count, int16_t row_h,
   return PBL_MIN(target, max_scroll);
 }
 
+int32_t menu_round_list_drag(int32_t from, int32_t dy, int32_t max_scroll, int16_t frame_h) {
+  if (max_scroll <= 0) {
+    return from;
+  }
+  const int32_t raw = from - dy;
+  const int32_t edge = PBL_CLAMP(raw, 0, max_scroll);
+  const int32_t excess = PBL_ABS(raw - edge);
+  const int32_t max_over = PBL_MAX(frame_h / 6, 1);
+  const int32_t damped = (excess * max_over) / (excess + (2 * max_over));
+  return (raw < edge) ? (edge - damped) : (edge + damped);
+}
+
+int32_t menu_round_list_rest(int32_t pos, int32_t max_scroll, int16_t row_h) {
+  const int32_t clamped = PBL_CLAMP(pos, 0, PBL_MAX(max_scroll, 0));
+  return PBL_MIN(((clamped + (row_h / 2)) / row_h) * row_h, PBL_MAX(max_scroll, 0));
+}
+
+int32_t menu_round_list_highlight_at(int32_t highlight_from, int32_t from, int32_t pos,
+                                     int16_t row_h, uint16_t edge_rows) {
+  const int32_t edge = edge_rows * row_h;
+  return PBL_CLAMP(highlight_from - (pos - from), -edge, edge);
+}
+
+uint16_t menu_round_list_row_at(int32_t highlight_y, int32_t pos, int16_t row_h, uint16_t edge_rows,
+                                uint16_t count) {
+  const int32_t y = highlight_y + pos + (edge_rows * row_h) + (row_h / 2);
+  return (uint16_t)PBL_CLAMP((y < 0) ? -1 : (y / row_h), 0, (int32_t)count - 1);
+}
+
 //! \a num / \a den rounded to the nearest integer
 static int32_t prv_round_div(int64_t num, int64_t den) {
   return (int32_t)((num >= 0) ? ((num + den / 2) / den) : -((-num + den / 2) / den));
