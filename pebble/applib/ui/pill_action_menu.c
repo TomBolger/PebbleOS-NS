@@ -30,8 +30,8 @@
 #include <shell/prefs_syscalls.h>
 
 #ifdef CONFIG_TOUCH
-#include <applib/ui/recognizer/pan.h>
 #include <applib/ui/recognizer/touch_nav.h>
+#include <applib/ui/scroll_layer_private.h>
 #include <kernel/pebble_tasks.h>
 #include <process_state/app_state/app_state.h>
 #endif
@@ -73,6 +73,8 @@
 
 #define OPEN_MS  320
 #define GLIDE_MS 150
+//! Rows settling further than this take a Moook's lead in; nearer, they cut straight to the end
+#define SETTLE_MOOOK_IN_PX 24
 
 #define CLICK_REPEAT_MS 100
 
@@ -148,7 +150,28 @@ typedef struct PillActionMenu {
 #ifdef CONFIG_TOUCH
   TouchNavWidgetNode touch_node;
   bool touch_registered;
-  int16_t drag_rows_applied;
+  //! A touchdown stopped the rows moving: the tap it may become is a stop, not a pick
+  bool tap_swallow;
+
+  // While a finger moves the rows, and as they settle after, the pill is on its own, over them
+  Layer pill_layer;
+  //! Where its labels reach below it
+  Layer pill_below_layer;
+  bool loose;
+  bool dragging;
+  int32_t pill_y; // its centre, from the middle of the screen
+  // Where the list and the pill were as the drag began, and the column it keeps
+  int32_t drag_from;
+  int32_t pill_from;
+  uint16_t drag_column;
+
+  Animation *settle;
+  bool settle_coasts;
+  bool settle_moooks_in;
+  int32_t settle_from;
+  int32_t settle_to;
+  int32_t settle_pill_from;
+  int32_t settle_pill_to;
 #endif
 
   Window own_window;
@@ -307,29 +330,52 @@ static void prv_grid_span(PillActionMenu *menu, int32_t *left, int32_t *right) {
   prv_span_at((EDGE_ROWS * menu->row_height) - (menu->row_height / 2), left, right);
 }
 
-//! Item \a i in the span \a x, \a w across, centred on \a center_y, a step smaller if too long
-//! for it. Selected, it is on a pill as wide as the span or, in a grid's cell, as wide as its label
-//! and no narrower than round.
-static void prv_draw_item(PillActionMenu *menu, GContext *ctx, uint16_t i, int16_t x, int16_t w,
-                          int32_t center_y, bool in_cell) {
+//! The pill moves on its own, over the rows, as a finger moves them
+static bool prv_pill_is_loose(PillActionMenu *menu) {
+#ifdef CONFIG_TOUCH
+  return menu->loose;
+#else
+  return false;
+#endif
+}
+
+//! How far the rows are from where they rest, as they come in and go
+static int16_t prv_shift(PillActionMenu *menu) {
+  return (int16_t)(PBL_DISPLAY_WIDTH * (1000 - prv_eased(menu)) / 1000);
+}
+
+//! The font of item \a i in a span \a w across: a step smaller if too long for it
+static const PillActionMenuFont *prv_item_font(PillActionMenu *menu, GContext *ctx, uint16_t i,
+                                               int16_t w) {
+  return (prv_label_width(menu, ctx, i) <= w - 12) ? &menu->font : &menu->small_font;
+}
+
+//! How wide the pill is under item \a i in a grid's cell \a w across: as wide as its label, and
+//! no narrower than round
+static int16_t prv_cell_pill_width(PillActionMenu *menu, GContext *ctx, uint16_t i, int16_t w) {
   const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
-  const int16_t label_w = prv_label_width(menu, ctx, i);
-  const bool fits = label_w <= w - 12;
-  const PillActionMenuFont *font = fits ? &menu->font : &menu->small_font;
-  if (i == prv_selected(menu)) {
-    int16_t pill_w = w;
-    if (in_cell) {
-      const int16_t text_w = (int16_t)(label_w * font->points / menu->font.points);
-      pill_w = (int16_t)PBL_CLAMP(text_w + 12, pill_height, w);
-    }
+  const PillActionMenuFont *font = prv_item_font(menu, ctx, i, w);
+  const int16_t text_w =
+      (int16_t)(prv_label_width(menu, ctx, i) * font->points / menu->font.points);
+  return (int16_t)PBL_CLAMP(text_w + 12, pill_height, w);
+}
+
+//! Item \a i in the span \a x, \a w across, centred on \a center_y. Selected, it is on a pill as
+//! wide as the span or, in a grid's cell, as its label. \a on_pill draws it as on the pill, for the
+//! pill on its own.
+static void prv_draw_item(PillActionMenu *menu, GContext *ctx, uint16_t i, int16_t x, int16_t w,
+                          int32_t center_y, bool in_cell, bool on_pill) {
+  const PillActionMenuFont *font = prv_item_font(menu, ctx, i, w);
+  const bool selected = (i == prv_selected(menu)) && !prv_pill_is_loose(menu);
+  if (selected) {
+    const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
+    const int16_t pill_w = in_cell ? prv_cell_pill_width(menu, ctx, i, w) : w;
     const GRect pill =
         GRect(x + ((w - pill_w) / 2), center_y - (pill_height / 2), pill_w, pill_height);
     graphics_context_set_fill_color(ctx, menu->color);
     graphics_fill_round_rect(ctx, &pill, pill_height / 2, GCornersAll);
-    graphics_context_set_text_color(ctx, menu->text_color);
-  } else {
-    graphics_context_set_text_color(ctx, menu->foreground);
   }
+  graphics_context_set_text_color(ctx, (selected || on_pill) ? menu->text_color : menu->foreground);
   const int16_t inset = in_cell ? 2 : 8;
   // Gothic draws its letters about a quarter of its size below the top of the box
   graphics_draw_text(
@@ -338,7 +384,10 @@ static void prv_draw_item(PillActionMenu *menu, GContext *ctx, uint16_t i, int16
       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, nullptr);
 }
 
-static void prv_draw_rows(PillActionMenu *menu, GContext *ctx, int16_t shift) {
+//! The rows between \a top and \a bottom on screen, moved by \a offset. \a on_pill draws them as
+//! on the pill, for the pill on its own.
+static void prv_draw_rows(PillActionMenu *menu, GContext *ctx, int16_t shift, GPoint offset,
+                          bool on_pill, int16_t top, int16_t bottom) {
   const uint16_t count = prv_count(menu);
   const uint16_t columns = prv_columns(menu);
   const int16_t row_height = menu->row_height;
@@ -352,6 +401,9 @@ static void prv_draw_rows(PillActionMenu *menu, GContext *ctx, int16_t shift) {
     if ((center_y + (row_height / 2) < 0) || (center_y - (row_height / 2) > PBL_DISPLAY_HEIGHT)) {
       continue;
     }
+    if ((center_y + (row_height / 2) <= top) || (center_y - (row_height / 2) >= bottom)) {
+      continue;
+    }
     // Keep each row inside the round screen at its height
     int32_t left;
     int32_t right;
@@ -360,14 +412,14 @@ static void prv_draw_rows(PillActionMenu *menu, GContext *ctx, int16_t shift) {
       continue;
     }
     if (columns == 1) {
-      prv_draw_item(menu, ctx, row, (int16_t)(left + shift), (int16_t)(right - left), center_y,
-                    false /* in_cell */);
+      prv_draw_item(menu, ctx, row, (int16_t)(left + shift + offset.x), (int16_t)(right - left),
+                    center_y + offset.y, false /* in_cell */, on_pill);
       continue;
     }
     for (uint16_t column = 0; (column < columns) && ((row * columns) + column < count); column++) {
       prv_draw_item(menu, ctx, (uint16_t)((row * columns) + column),
-                    (int16_t)(grid_left + shift + (column * cell_w)), cell_w, center_y,
-                    true /* in_cell */);
+                    (int16_t)(grid_left + shift + offset.x + (column * cell_w)), cell_w,
+                    center_y + offset.y, true /* in_cell */, on_pill);
     }
   }
 }
@@ -521,7 +573,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
   if (edge < bounds.size.w) {
     graphics_fill_rect(ctx, &GRect(edge, 0, bounds.size.w - edge, bounds.size.h));
   }
-  prv_draw_rows(menu, ctx, (int16_t)(PBL_DISPLAY_WIDTH * (1000 - e) / 1000));
+  prv_draw_rows(menu, ctx, prv_shift(menu), GPointZero, false /* on_pill */, 0, PBL_DISPLAY_HEIGHT);
 
   if (menu->from_banner) {
     prv_draw_banner_swing(menu, ctx, e);
@@ -536,6 +588,7 @@ static void prv_update_proc(Layer *layer, GContext *ctx) {
 static void prv_move(PillActionMenu *menu, int16_t items);
 static void prv_activate(PillActionMenu *menu, uint16_t index);
 static void prv_close(PillActionMenu *menu);
+static void prv_notify_level(PillActionMenu *menu, const ActionMenuItem *item);
 
 #ifdef CONFIG_TOUCH
 struct TouchNavState *modal_manager_get_touch_nav_state(void);
@@ -545,46 +598,273 @@ static TouchNavState *prv_touch_nav_state(void) {
                                                        : modal_manager_get_touch_nav_state();
 }
 
+static void prv_unschedule(Animation **animation);
+
+static int32_t prv_max_scroll(PillActionMenu *menu) {
+  const uint16_t rows = prv_row_count(menu);
+  return menu_round_list_scroll(rows - 1, rows, menu->row_height, EDGE_ROWS);
+}
+
+//! Where the pill on its own is drawn: \a pill_y from the middle of the screen, as wide as the
+//! selected item's pill is on its row, and on down to the bottom of the screen: text only draws
+//! whole lines within its clip, so the pill's labels are drawn whole, then covered below the pill
+//! by the rows as the menu draws them
+static GRect prv_pill_rect(PillActionMenu *menu) {
+  GContext *ctx = graphics_context_get_current_context();
+  const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
+  const int16_t top = (int16_t)(CENTER_Y + menu->pill_y - (pill_height / 2));
+  const int16_t shift = prv_shift(menu);
+  int32_t left;
+  int32_t right;
+  const uint16_t columns = prv_columns(menu);
+  if (columns == 1) {
+    prv_span_at(menu->pill_y, &left, &right);
+    return GRect(left + shift, top, right - left, PBL_DISPLAY_HEIGHT - top);
+  }
+  prv_grid_span(menu, &left, &right);
+  const int16_t cell_w = (int16_t)((right - left) / columns);
+  const uint16_t i = prv_selected(menu);
+  const int16_t pill_w = prv_cell_pill_width(menu, ctx, i, cell_w);
+  const int16_t x = (int16_t)(left + shift + ((i % columns) * cell_w));
+  return GRect(x + ((cell_w - pill_w) / 2), top, pill_w, PBL_DISPLAY_HEIGHT - top);
+}
+
+//! The pill on its own where it is now, the item under it selected
+static void prv_place_pill(PillActionMenu *menu) {
+  const uint16_t columns = prv_columns(menu);
+  const uint16_t row = menu_round_list_row_at(menu->pill_y, menu->list_pos, menu->row_height,
+                                              EDGE_ROWS, prv_row_count(menu));
+  const uint16_t index =
+      (uint16_t)PBL_MIN((row * columns) + menu->drag_column, (uint16_t)(prv_count(menu) - 1));
+  if (index != prv_selected(menu)) {
+    menu->selected[menu->depth - 1] = index;
+    prv_notify_level(menu, &prv_level(menu)->items[index]);
+  }
+  const GRect frame = prv_pill_rect(menu);
+  layer_set_frame(&menu->pill_layer, &frame);
+  const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
+  const GRect below = GRect(0, pill_height, frame.size.w, frame.size.h - pill_height);
+  layer_set_frame(&menu->pill_below_layer, &below);
+  layer_mark_dirty(&menu->layer);
+}
+
+static void prv_set_loose(PillActionMenu *menu, bool loose) {
+  menu->loose = loose;
+  layer_set_hidden(&menu->pill_layer, !loose);
+  if (loose) {
+    prv_place_pill(menu);
+  }
+  layer_mark_dirty(&menu->layer);
+}
+
+//! The pill back on its row, the rows where they are
+static void prv_touch_stop(PillActionMenu *menu) {
+  prv_unschedule(&menu->settle);
+  menu->dragging = false;
+  if (menu->loose) {
+    prv_set_loose(menu, false);
+  }
+}
+
+static void prv_pill_update_proc(Layer *layer, GContext *ctx) {
+  PillActionMenu *menu =
+      (PillActionMenu *)((uint8_t *)layer - offsetof(PillActionMenu, pill_layer));
+  const GRect frame = layer->frame;
+  const int16_t pill_height = menu->row_height - ROW_PILL_PADDING;
+  const GRect pill = GRect(0, 0, frame.size.w, pill_height);
+  graphics_context_set_fill_color(ctx, menu->color);
+  graphics_fill_round_rect(ctx, &pill, pill_height / 2, GCornersAll);
+  prv_draw_rows(menu, ctx, prv_shift(menu), GPoint(-frame.origin.x, -frame.origin.y),
+                true /* on_pill */, frame.origin.y, frame.origin.y + pill_height);
+}
+
+//! Below the pill, over what the pill's labels drew there, the rows as the menu draws them
+static void prv_pill_below_update_proc(Layer *layer, GContext *ctx) {
+  PillActionMenu *menu =
+      (PillActionMenu *)((uint8_t *)layer - offsetof(PillActionMenu, pill_below_layer));
+  const GRect pill = menu->pill_layer.frame;
+  const GRect frame = layer->frame;
+  const GRect bounds = GRect(0, 0, frame.size.w, frame.size.h);
+  const int16_t top = pill.origin.y + frame.origin.y;
+  graphics_context_set_fill_color(ctx, menu->background);
+  graphics_fill_rect(ctx, &bounds);
+  prv_draw_rows(menu, ctx, prv_shift(menu), GPoint(-pill.origin.x, -top), false /* on_pill */, top,
+                PBL_DISPLAY_HEIGHT);
+}
+
+//! \a p of the way from \a from to \a to as the rows settle: coasting on, decelerating from the
+//! finger's speed, as touch lists do, or in a Moook
+static int32_t prv_settle_value(PillActionMenu *menu, int32_t from, int32_t to, int32_t p) {
+  if (menu->settle_coasts) {
+    const int64_t left = ANIMATION_NORMALIZED_MAX - p;
+    const int64_t eased =
+        ANIMATION_NORMALIZED_MAX -
+        ((left * left * left) / ((int64_t)ANIMATION_NORMALIZED_MAX * ANIMATION_NORMALIZED_MAX));
+    return from + (int32_t)(((int64_t)(to - from) * eased) / ANIMATION_NORMALIZED_MAX);
+  }
+  return (int32_t)(menu->settle_moooks_in
+                       ? interpolate_moook(p, from, to)
+                       : interpolate_moook_out(p, from, to, 0, true /* bounce_back */));
+}
+
+static void prv_settle_update(Animation *animation, const AnimationProgress p) {
+  PillActionMenu *menu = animation_get_context(animation);
+  menu->list_pos = prv_settle_value(menu, menu->settle_from, menu->settle_to, p);
+  menu->pill_y = prv_settle_value(menu, menu->settle_pill_from, menu->settle_pill_to, p);
+  prv_place_pill(menu);
+}
+
+static void prv_settle_stopped(Animation *animation, bool finished, void *context) {
+  PillActionMenu *menu = context;
+  if (animation != menu->settle) {
+    return;
+  }
+  menu->settle = nullptr;
+  menu->list_pos = menu->settle_to;
+  menu->pill_y = menu->settle_pill_to;
+  // At rest the pill is on its row
+  prv_place_pill(menu);
+  prv_set_loose(menu, false);
+}
+
+//! The rows come to rest from where they are, carried on by \a velocity, theirs in px/s, and the
+//! pill with them, on its row or where it stays
+static void prv_settle(PillActionMenu *menu, int32_t velocity) {
+  prv_unschedule(&menu->settle);
+  const int16_t row_h = menu->row_height;
+  const int32_t max_scroll = prv_max_scroll(menu);
+  const int32_t from = menu->list_pos;
+  const int32_t v =
+      PBL_CLAMP(velocity, -TOUCH_FLING_MAX_VELOCITY_PX_S, TOUCH_FLING_MAX_VELOCITY_PX_S);
+  // Pulled past an end, they go back to it
+  const bool coast =
+      (from >= 0) && (from <= max_scroll) && (PBL_ABS(v) >= TOUCH_FLING_MIN_VELOCITY_PX_S);
+  const int32_t to =
+      menu_round_list_rest(from + (coast ? (v * TOUCH_FLING_TAU_MS / 1000) : 0), max_scroll, row_h);
+  const int32_t edge = EDGE_ROWS * row_h;
+  const int32_t pill_to =
+      menu_round_list_rest(
+          menu_round_list_highlight_at(menu->pill_y, from, to, row_h, EDGE_ROWS) + edge, 2 * edge,
+          row_h) -
+      edge;
+  menu->settle_from = from;
+  menu->settle_to = to;
+  menu->settle_pill_from = menu->pill_y;
+  menu->settle_pill_to = pill_to;
+  const int32_t distance = PBL_MAX(PBL_ABS(to - from), PBL_ABS(pill_to - menu->pill_y));
+  menu->settle_coasts = coast && (PBL_ABS(to - from) >= TOUCH_FLING_MIN_DISTANCE_PX);
+  menu->settle_moooks_in = distance > SETTLE_MOOOK_IN_PX;
+  const uint32_t duration =
+      menu->settle_coasts
+          ? (uint32_t)PBL_CLAMP((3000 * PBL_ABS(to - from)) / PBL_ABS(v),
+                                TOUCH_FLING_MIN_DURATION_MS, TOUCH_FLING_MAX_DURATION_MS)
+          : (menu->settle_moooks_in ? interpolate_moook_duration()
+                                    : interpolate_moook_out_duration());
+  Animation *settle = (distance > 0) ? animation_create() : nullptr;
+  if (settle) {
+    static const AnimationImplementation s_implementation = {
+      .update = prv_settle_update,
+    };
+    menu->settle = settle;
+    animation_set_implementation(settle, &s_implementation);
+    animation_set_duration(settle, duration);
+    animation_set_curve(settle, AnimationCurveLinear);
+    animation_set_handlers(settle, (AnimationHandlers){.stopped = prv_settle_stopped}, menu);
+    if (animation_schedule(settle)) {
+      return;
+    }
+    menu->settle = nullptr;
+    animation_destroy(settle);
+  }
+  // Already at rest, or no animation: rest at once
+  menu->list_pos = to;
+  menu->pill_y = pill_to;
+  prv_place_pill(menu);
+  prv_set_loose(menu, false);
+}
+
+//! A finger takes the rows from where they are, if they don't all fit: a glide or a settle stops
+//! there, and the pill goes on its own
+static void prv_drag_start(PillActionMenu *menu) {
+  menu->dragging = prv_max_scroll(menu) > 0;
+  if (!menu->dragging) {
+    return;
+  }
+  prv_unschedule(&menu->glide);
+  prv_unschedule(&menu->settle);
+  const uint16_t columns = prv_columns(menu);
+  if (!menu->loose) {
+    menu->pill_y =
+        ((int32_t)(prv_selected(menu) / columns) - EDGE_ROWS) * menu->row_height - menu->list_pos;
+  }
+  menu->drag_from = menu->list_pos;
+  menu->pill_from = menu->pill_y;
+  menu->drag_column = prv_selected(menu) % columns;
+  prv_set_loose(menu, true);
+}
+
+//! The rows follow the finger, \a dy from where it started: up moves them up. The pill stays on
+//! its row, or at the edge that row goes past, on the row under it there.
+static void prv_drag(PillActionMenu *menu, int16_t dy) {
+  if (!menu->dragging) {
+    return;
+  }
+  menu->list_pos =
+      menu_round_list_drag(menu->drag_from, dy, prv_max_scroll(menu), PBL_DISPLAY_HEIGHT);
+  menu->pill_y = menu_round_list_highlight_at(menu->pill_from, menu->drag_from, menu->list_pos,
+                                              menu->row_height, EDGE_ROWS);
+  prv_place_pill(menu);
+}
+
+//! The finger lifts at \a velocity, in px/s: the rows settle, nothing is done
+static void prv_drag_end(PillActionMenu *menu, int16_t velocity) {
+  if (!menu->dragging) {
+    return;
+  }
+  menu->dragging = false;
+  prv_settle(menu, -velocity);
+}
+
 static bool prv_touch_can_start(void *w) {
   return prv_accepts_input(w);
 }
 
-static void prv_touch_reset(void *w) {
-  ((PillActionMenu *)w)->drag_rows_applied = 0;
+static void prv_touch_down(void *w) {
+  PillActionMenu *menu = w;
+  // A finger stops rows still moving, as on other touch lists: they settle from where they are
+  menu->tap_swallow = (menu->settle != nullptr);
+  if (menu->tap_swallow) {
+    prv_settle(menu, 0);
+  }
+}
+
+static void prv_touch_pan_started(void *w) {
+  prv_drag_start(w);
 }
 
 static GPointReturn prv_touch_base(void *w) {
   return GPointZero;
 }
 
-static void prv_touch_drag(PillActionMenu *menu) {
-  if (!prv_accepts_input(menu)) {
-    return;
-  }
-  const TouchNavState *state = prv_touch_nav_state();
-  if (!state || !state->widget_pan) {
-    return;
-  }
-  // Finger up moves down the list, a row per row height
-  const int16_t dy = pan_recognizer_get_total_delta(state->widget_pan).y;
-  const int16_t rows = -dy / menu->row_height;
-  if (rows != menu->drag_rows_applied) {
-    prv_move(menu, (rows - menu->drag_rows_applied) * prv_columns(menu));
-    menu->drag_rows_applied = rows;
-  }
-}
-
 static void prv_touch_pan_update(void *w, GPoint base, GPoint delta) {
-  prv_touch_drag(w);
+  prv_drag(w, delta.y);
 }
 
 static void prv_touch_pan_snap(void *w, GPoint base, GPoint delta, GPoint velocity) {
-  prv_touch_drag(w);
-  prv_touch_reset(w);
+  prv_drag(w, delta.y);
+  prv_drag_end(w, velocity.y);
+}
+
+static void prv_touch_pan_cancel(void *w) {
+  prv_drag_end(w, 0);
 }
 
 static void prv_touch_tap(void *w, GPoint point) {
   PillActionMenu *menu = w;
+  if (menu->tap_swallow) {
+    menu->tap_swallow = false;
+    return;
+  }
   if (!prv_accepts_input(menu)) {
     return;
   }
@@ -619,17 +899,26 @@ static void prv_touch_swipe(void *w, SwipeDirection dir) {
 
 static const TouchNavWidgetOps s_touch_ops = {
   .can_start = prv_touch_can_start,
-  .touchdown = prv_touch_reset,
-  .pan_started = prv_touch_reset,
+  .touchdown = prv_touch_down,
+  .pan_started = prv_touch_pan_started,
   .get_base_offset = prv_touch_base,
   .pan_update = prv_touch_pan_update,
   .pan_snap = prv_touch_pan_snap,
-  .pan_cancel = prv_touch_reset,
+  .pan_cancel = prv_touch_pan_cancel,
   .tap = prv_touch_tap,
   .swipe = prv_touch_swipe,
 };
 
 static void prv_touch_register(PillActionMenu *menu) {
+  if (!menu->touch_registered) {
+    layer_init(&menu->pill_layer, &GRectZero);
+    layer_set_update_proc(&menu->pill_layer, prv_pill_update_proc);
+    layer_set_hidden(&menu->pill_layer, true);
+    layer_add_child(&menu->layer, &menu->pill_layer);
+    layer_init(&menu->pill_below_layer, &GRectZero);
+    layer_set_update_proc(&menu->pill_below_layer, prv_pill_below_update_proc);
+    layer_add_child(&menu->pill_layer, &menu->pill_below_layer);
+  }
   TouchNavState *state = prv_touch_nav_state();
   if (menu->touch_registered || !state || !state->manager) {
     return;
@@ -640,6 +929,11 @@ static void prv_touch_register(PillActionMenu *menu) {
 }
 
 static void prv_touch_deregister(PillActionMenu *menu) {
+  prv_unschedule(&menu->settle);
+  layer_remove_from_parent(&menu->pill_below_layer);
+  layer_deinit(&menu->pill_below_layer);
+  layer_remove_from_parent(&menu->pill_layer);
+  layer_deinit(&menu->pill_layer);
   if (!menu->touch_registered) {
     return;
   }
@@ -658,6 +952,9 @@ static void prv_touch_register(PillActionMenu *menu) {
 }
 
 static void prv_touch_deregister(PillActionMenu *menu) {
+}
+
+static void prv_touch_stop(PillActionMenu *menu) {
 }
 #endif
 
@@ -771,6 +1068,12 @@ static void prv_motion_update(Animation *animation, const AnimationProgress p) {
   menu->progress = menu->motion_from +
                    (menu->motion_to - menu->motion_from) * (int32_t)p / ANIMATION_NORMALIZED_MAX;
   prv_slide(menu);
+#ifdef CONFIG_TOUCH
+  if (menu->loose) {
+    // The pill on its own comes and goes with the rows
+    prv_place_pill(menu);
+  }
+#endif
   layer_mark_dirty(&menu->layer);
 }
 
@@ -877,6 +1180,7 @@ static void prv_notify_level(PillActionMenu *menu, const ActionMenuItem *item) {
 
 //! Glides the rows to show the selection, and lets the level know it changed
 static void prv_selection_changed(PillActionMenu *menu, bool animated) {
+  prv_touch_stop(menu);
   prv_notify_level(menu, &prv_level(menu)->items[prv_selected(menu)]);
   const int32_t target = menu_round_list_scroll(prv_selected(menu) / prv_columns(menu),
                                                 prv_row_count(menu), menu->row_height, EDGE_ROWS);
@@ -1118,6 +1422,7 @@ static void prv_close_window(PillActionMenu *menu, bool animated) {
 static void prv_host_close(ActionMenu *action_menu, bool animated, void *context) {
   PillActionMenu *menu = context;
   menu->closing = true;
+  prv_touch_stop(menu);
   // A banner swings back as it swung out; closed mid-opening, it turns back on the same curve
   menu->closing_bounces = menu->from_banner && (menu->progress >= 1000);
   if (menu->in_window) {
