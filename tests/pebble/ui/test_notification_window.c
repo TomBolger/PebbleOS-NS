@@ -7,6 +7,7 @@
 #include <pbl/services/timeline/notification_layout.h>
 #include <pbl/services/timeline/notification_text.h>
 #include <pbl/services/timeline/notification_text_block.h>
+#include <pbl/util/size.h>
 #include <pbl/util/trig.h>
 
 #include <applib/preferred_content_size.h>
@@ -698,6 +699,331 @@ void test_notification_window__text_fit(void) {
   cl_assert_equal_i(notification_text_fit_end_scroll(&place, short_h), 0);
   prv_check_fit(&fit, ctx, s_short_body, &place);
   notification_text_fit_deinit(&fit);
+#endif
+}
+
+#if PBL_ROUND
+static const char *const s_wrap_font_keys[] = {
+  FONT_KEY_GOTHIC_18_BOLD,
+  FONT_KEY_GOTHIC_24_BOLD,
+  FONT_KEY_GOTHIC_28_BOLD,
+};
+
+//! A long message in the round card's column, below the banner and sender, the timestamp after it
+static const NotificationTextFitPlace s_wrap_place = {
+  .card_top = 20,
+  .top = 72,
+  .after = 60,
+  .frame_h = 240,
+};
+
+static void prv_wrap_init(NotificationTextWrap *wrap, GContext *ctx, const char *body,
+                          const char *font_key) {
+  const GRangeHorizontal column = {20, 220};
+  cl_assert(notification_text_wrap_init(wrap, ctx, body, fonts_get_system_font(font_key), 0,
+                                        GTextAlignmentCenter, column, 8));
+  notification_text_wrap_lay_out(wrap, ctx, &s_wrap_place);
+}
+
+static uint16_t prv_wrap_line_start(const NotificationTextWrap *wrap, int line) {
+  return (line < wrap->num_lines) ? wrap->line_starts[line] : wrap->text.length;
+}
+
+static int16_t prv_wrap_end_scroll(const NotificationTextWrap *wrap) {
+  return notification_text_fit_end_scroll(&s_wrap_place, wrap->height);
+}
+
+//! Whether text[from, to) fits on one row `w` wide, as the text engine measures it
+static bool prv_wrap_fits(const NotificationTextWrap *wrap, GContext *ctx, const char *body,
+                          uint16_t from, uint16_t to, int16_t w) {
+  char line[128];
+  cl_assert(to - from < sizeof(line));
+  memcpy(line, body + from, to - from);
+  line[to - from] = '\0';
+  const GSize size = graphics_text_layout_get_max_used_size(
+      ctx, line, wrap->text.font, GRect(0, 0, w, 1000), GTextOverflowModeWordWrap,
+      GTextAlignmentLeft, nullptr);
+  return size.h <= wrap->text.line_h;
+}
+
+static bool prv_is_space(const char *body, uint16_t from, uint16_t to) {
+  for (uint16_t c = from; c < to; c++) {
+    if ((body[c] != ' ') && (body[c] != '\n')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static const NotificationTextWrapRow *prv_wrap_row(const NotificationTextWrapLayout *layout,
+                                                   int line) {
+  for (uint8_t r = 0; r < layout->num_rows; r++) {
+    if (layout->rows[r].line == line) {
+      return &layout->rows[r];
+    }
+  }
+  return nullptr;
+}
+
+static bool prv_wrap_row_is_line(const NotificationTextWrap *wrap,
+                                 const NotificationTextWrapRow *row) {
+  return row && (row->start == prv_wrap_line_start(wrap, row->line)) &&
+         (row->end == prv_wrap_line_start(wrap, row->line + 1)) && (row->w == wrap->column.size_w);
+}
+#endif
+
+// The middle band, per text size: the rows inside the display as wide as the column
+void test_notification_window__word_wrap_band(void) {
+#if PBL_ROUND
+  GContext *ctx = fake_graphics_context_get_context();
+  // Where the band runs, from the highest row top in it to the lowest, and how many lines it holds
+  static const struct {
+    int16_t top;
+    int16_t bottom;
+    int16_t lines;
+  } s_expected[] = {
+    {69, 164, 6},
+    {66, 158, 4},
+    {64, 154, 4},
+  };
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_wrap_font_keys); i++) {
+    NotificationTextWrap wrap;
+    prv_wrap_init(&wrap, ctx, s_long_body, s_wrap_font_keys[i]);
+    const NotificationText *nt = &wrap.text;
+
+    // One run of row tops around the middle of the display, as wide as the column there
+    int16_t top_in = INT16_MIN;
+    int16_t bottom_in = INT16_MIN;
+    int runs = 0;
+    bool was_in = false;
+    for (int16_t top = -60; top < PBL_DISPLAY_HEIGHT + 60; top++) {
+      const bool in = notification_text_wrap_in_band(&wrap, top);
+      cl_assert_equal_b(in, notification_text_row_room(nt, top, 8).size_w >= 220);
+      if (in && !was_in) {
+        runs++;
+        top_in = top;
+      }
+      if (in) {
+        bottom_in = top;
+      }
+      was_in = in;
+    }
+    cl_assert_equal_i(runs, 1);
+    cl_assert(top_in + nt->font_h / 2 < PBL_DISPLAY_HEIGHT / 2);
+    cl_assert(bottom_in + nt->font_h / 2 > PBL_DISPLAY_HEIGHT / 2);
+    cl_assert_equal_i(top_in, s_expected[i].top);
+    cl_assert_equal_i(bottom_in, s_expected[i].bottom);
+    cl_assert_equal_i((bottom_in - top_in) / nt->line_h + 1, s_expected[i].lines);
+
+    // At each scroll offset, the lines in the band are those whose top is in it, and they only
+    // move on one way as the card scrolls one way
+    uint16_t prev_first = 0;
+    uint16_t prev_below = 0;
+    for (int16_t scroll = -LAYOUT_HEIGHT; scroll <= prv_wrap_end_scroll(&wrap) + 40; scroll++) {
+      uint16_t first;
+      uint16_t below;
+      notification_text_wrap_band(&wrap, scroll, &first, &below);
+      cl_assert(first <= below);
+      cl_assert(below <= wrap.num_lines);
+      for (uint16_t line = 0; line < wrap.num_lines; line++) {
+        const int16_t top = s_wrap_place.card_top + s_wrap_place.top - scroll + line * nt->line_h;
+        cl_assert_equal_b(notification_text_wrap_in_band(&wrap, top),
+                          (line >= first) && (line < below));
+      }
+      cl_assert(first >= prev_first);
+      cl_assert(below >= prev_below);
+      prev_first = first;
+      prev_below = below;
+    }
+    notification_text_wrap_deinit(&wrap);
+  }
+#endif
+}
+
+// Above the middle band, its text is wrapped back from the band's first word, row by row as wide
+// as the display is there, unless that would run into what is above the message on screen
+void test_notification_window__word_wrap_top_band(void) {
+#if PBL_ROUND
+  GContext *ctx = fake_graphics_context_get_context();
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_wrap_font_keys); i++) {
+    NotificationTextWrap wrap;
+    prv_wrap_init(&wrap, ctx, s_long_body, s_wrap_font_keys[i]);
+    const NotificationText *nt = &wrap.text;
+    int rewrapped = 0;
+    int kept = 0;
+    int hidden = 0;
+    for (int16_t scroll = 0; scroll <= prv_wrap_end_scroll(&wrap); scroll++) {
+      const NotificationTextWrapLayout *layout = notification_text_wrap_layout(&wrap, ctx, scroll);
+      if (layout->first == 0) {
+        continue;
+      }
+      const int16_t first_top = wrap.first_top - scroll;
+      const NotificationTextWrapRow *last = prv_wrap_row(layout, layout->first - 1);
+      cl_assert(last);
+      if (last->w == wrap.column.size_w) {
+        // Only while the message's start shows: its lines keep their column, where that fits
+        // inside the display's edge
+        cl_assert(first_top > wrap.visible_top);
+        for (int line = 0; line < layout->first; line++) {
+          const NotificationTextWrapRow *row = prv_wrap_row(layout, line);
+          cl_assert(prv_wrap_row_is_line(&wrap, row));
+          const int16_t top = first_top + line * nt->line_h;
+          if (top + nt->line_h > wrap.visible_top) {
+            cl_assert(prv_wrap_fits(&wrap, ctx, s_long_body, row->start, row->end,
+                                    notification_text_row_room(nt, top, 0).size_w));
+          }
+        }
+        cl_assert(!prv_wrap_row(layout, -1));
+        kept++;
+        continue;
+      }
+      // Ends right before the band's first word
+      cl_assert(prv_is_space(s_long_body, last->end, prv_wrap_line_start(&wrap, layout->first)));
+      rewrapped++;
+      for (int line = layout->first - 1;; line--) {
+        const NotificationTextWrapRow *row = prv_wrap_row(layout, line);
+        if (!row) {
+          // Only past the top of the screen, or of the message, or before the message's start
+          const int16_t top = first_top + line * nt->line_h;
+          if ((line < 0) && (first_top > wrap.visible_top)) {
+            hidden++;
+          }
+          cl_assert(
+              (top + nt->line_h <= wrap.visible_top) || (line < 0) ||
+              (notification_text_row_room(nt, top, 8).size_w < NOTIFICATION_TEXT_MIN_ROW_WIDTH) ||
+              (prv_wrap_row(layout, line + 1)->start == 0));
+          break;
+        }
+        const int16_t top = first_top + line * nt->line_h;
+        // As wide as the display is there, narrower than the column
+        cl_assert_equal_i(row->w, notification_text_row_room(nt, top, 8).size_w);
+        cl_assert(row->w < 220);
+        // Holding the text before the row below it, as much of it as fits
+        cl_assert(row->start < row->end);
+        cl_assert(prv_wrap_fits(&wrap, ctx, s_long_body, row->start, row->end, row->w));
+        const NotificationTextWrapRow *next = prv_wrap_row(layout, line + 1);
+        if (line + 1 < layout->first) {
+          cl_assert(prv_is_space(s_long_body, row->end, next->start));
+        }
+        if (row->start > 0) {
+          uint16_t prev = row->start - 1;
+          while ((prev > 0) && (s_long_body[prev] == ' ')) {
+            prev--;
+          }
+          while ((prev > 0) && (s_long_body[prev - 1] != ' ')) {
+            prev--;
+          }
+          cl_assert(!prv_wrap_fits(&wrap, ctx, s_long_body, prev, row->end, row->w));
+        }
+      }
+    }
+    // These happen as a long message scrolls
+    cl_assert(rewrapped > 0);
+    cl_assert(kept > 0);
+    cl_assert(hidden > 0);
+    notification_text_wrap_deinit(&wrap);
+  }
+#endif
+}
+
+#if PBL_ROUND
+//! Checks a message laid out at a scroll offset and returns a digest of its rows
+static uint32_t prv_check_wrap_layout(NotificationTextWrap *wrap, GContext *ctx, const char *body,
+                                      int16_t scroll) {
+  const NotificationText *nt = &wrap->text;
+  const NotificationTextWrapLayout *layout = notification_text_wrap_layout(wrap, ctx, scroll);
+  cl_assert_equal_i(layout->scroll, scroll);
+  const int16_t first_top = wrap->first_top - scroll;
+
+  // The lines in the middle band show as wrapped in the column, where they are
+  for (int line = layout->first; line < layout->below; line++) {
+    cl_assert(prv_wrap_row_is_line(wrap, prv_wrap_row(layout, line)));
+  }
+  // and every line whose top is in it is one of them
+  for (int line = 0; line < wrap->num_lines; line++) {
+    if (notification_text_wrap_in_band(wrap, first_top + line * nt->line_h)) {
+      cl_assert((line >= layout->first) && (line < layout->below));
+    }
+  }
+
+  // What follows the message shows only once all of it does
+  const uint16_t shown_end = layout->num_rows ? layout->rows[layout->num_rows - 1].end : 0;
+  if (!prv_is_space(body, shown_end, nt->length)) {
+    cl_assert(first_top + layout->height >= PBL_DISPLAY_HEIGHT - 12);
+  }
+
+  uint32_t digest = 2166136261u;
+  for (uint8_t r = 0; r < layout->num_rows; r++) {
+    const NotificationTextWrapRow *row = &layout->rows[r];
+    const int16_t top = first_top + row->line * nt->line_h;
+    // Rows follow one another, the text running on from one to the next
+    if (r > 0) {
+      cl_assert_equal_i(row->line, layout->rows[r - 1].line + 1);
+      cl_assert(prv_is_space(body, layout->rows[r - 1].end, row->start));
+    }
+    cl_assert(row->start <= row->end);
+    cl_assert(prv_wrap_fits(wrap, ctx, body, row->start, row->end, row->w));
+    // None below where the message ends, where what follows it is
+    cl_assert((row->line + 1) * nt->line_h <= layout->height);
+    // A row on screen out of the middle band fits inside the display, unless the lines above the
+    // band keep their column while the message's start shows
+    const bool on_screen = (top + nt->line_h > wrap->visible_top) && (top < PBL_DISPLAY_HEIGHT);
+    const bool in_band = (row->line >= layout->first) && (row->line < layout->below);
+    const bool kept = (row->line < layout->first) && prv_wrap_row_is_line(wrap, row) &&
+                      (first_top > wrap->visible_top);
+    if (on_screen && kept) {
+      cl_assert(prv_wrap_fits(wrap, ctx, body, row->start, row->end,
+                              notification_text_row_room(nt, top, 0).size_w));
+    } else if (on_screen && !in_band) {
+      cl_assert(row->w <= notification_text_row_room(nt, top, 8).size_w);
+    }
+    digest = (digest ^ row->start) * 16777619u;
+    digest = (digest ^ row->end) * 16777619u;
+    digest = (digest ^ (uint16_t)row->line) * 16777619u;
+    digest = (digest ^ (uint16_t)row->w) * 16777619u;
+  }
+  return digest;
+}
+#endif
+
+// What is read in the middle band never changes, wherever the card scrolls, either way
+void test_notification_window__word_wrap_stable_middle(void) {
+#if PBL_ROUND
+  GContext *ctx = fake_graphics_context_get_context();
+  static uint32_t s_digests[1024];
+  for (size_t i = 0; i < PBL_ARRAY_SIZE(s_wrap_font_keys); i++) {
+    NotificationTextWrap wrap;
+    prv_wrap_init(&wrap, ctx, s_long_body, s_wrap_font_keys[i]);
+    const NotificationText *nt = &wrap.text;
+    // Never shorter than in its column
+    cl_assert(wrap.height >= wrap.num_lines * nt->line_h);
+    const int16_t from = -LAYOUT_HEIGHT;
+    const int16_t end = prv_wrap_end_scroll(&wrap);
+    cl_assert(end > 0);
+    cl_assert(end - from < (int)PBL_ARRAY_SIZE(s_digests));
+    for (int16_t scroll = from; scroll <= end; scroll++) {
+      s_digests[scroll - from] = prv_check_wrap_layout(&wrap, ctx, s_long_body, scroll);
+    }
+    // At the end of scrolling, its last rows are on screen above what follows it, ending the text:
+    // nothing is left that can't be reached
+    const NotificationTextWrapLayout *layout = notification_text_wrap_layout(&wrap, ctx, end);
+    const NotificationTextWrapRow *last = &layout->rows[layout->num_rows - 1];
+    cl_assert(prv_is_space(s_long_body, last->end, wrap.text.length));
+    const int16_t last_bottom = wrap.first_top - end + (last->line + 1) * nt->line_h;
+    cl_assert(last_bottom <= PBL_DISPLAY_HEIGHT - s_wrap_place.after);
+    // and the height is the least that holds it there
+    cl_assert(notification_text_wrap_measure(&wrap, ctx, end) <= wrap.height);
+    cl_assert(notification_text_wrap_measure(
+                  &wrap, ctx, notification_text_fit_end_scroll(&s_wrap_place, wrap.height - 1)) >
+              wrap.height - 1);
+    cl_assert(layout->height <= wrap.height);
+    // Scrolled back up, it shows the same rows as on the way down
+    for (int16_t scroll = end; scroll >= from; scroll--) {
+      cl_assert_equal_i(prv_check_wrap_layout(&wrap, ctx, s_long_body, scroll),
+                        s_digests[scroll - from]);
+    }
+    notification_text_wrap_deinit(&wrap);
+  }
 #endif
 }
 
