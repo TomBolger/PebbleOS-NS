@@ -91,8 +91,8 @@ PBL_T_STATIC NotificationWindowData s_notification_window_data;
 PBL_T_STATIC bool s_in_use = false;
 struct pbl_mutex s_notification_window_mutex;
 
-static bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
-                                                    const TimelineItem *item);
+PBL_T_STATIC bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
+                                                          const TimelineItem *item);
 
 static void prv_handle_notification_removed_common(Uuid *, NotificationType);
 
@@ -707,15 +707,16 @@ static bool prv_should_show_action_in_action_menu(NotificationWindowData *data,
       return !timeline_item_action_is_ancs(action);
     }
   } else { // Android
-    // Show all actions unless the item has already been acted upon, in which case show none
-    return (!item->header.actioned && !item->header.dismissed &&
+    // Show all actions unless the item is gone from the phone. Being acted on, e.g. replied to,
+    // leaves it there with its actions.
+    return (!item->header.dismissed &&
             (data->is_modal || pbl_pp_session_has_capability(pbl_pp_session_get_system(),
                                                              PBL_PP_CAP_EXTENDED_NOTIFICATIONS)));
   }
 }
 
-static bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
-                                                    const TimelineItem *item) {
+PBL_T_STATIC bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
+                                                          const TimelineItem *item) {
   for (int i = 0; i < item->action_group.num_actions; i++) {
     TimelineItemAction *action = &item->action_group.actions[i];
     if (prv_should_show_action_in_action_menu(data, item, action)) {

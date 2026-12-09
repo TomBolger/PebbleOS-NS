@@ -886,3 +886,33 @@ void test_notification_window__poof_plays_before_pop(void) {
   notifications_presented_list_deinit(nullptr, nullptr);
 #endif
 }
+
+bool prv_should_provide_action_menu_for_item(NotificationWindowData *data,
+                                             const TimelineItem *item);
+
+// A phone notification replied to keeps its menu in the app; one gone from the phone has none.
+void test_notification_window__replied_notification_keeps_menu(void) {
+  notification_window_init(false /* is_modal */);
+  TimelineItemAction reply = {
+    .id = 1,
+    .type = TimelineItemActionTypeResponse,
+  };
+  TimelineItem item = {
+    .header =
+        {
+          .type = TimelineItemTypeNotification,
+          .layout = LayoutIdNotification,
+        },
+    .action_group = {
+      .num_actions = 1,
+      .actions = &reply,
+    },
+  };
+  cl_assert(prv_should_provide_action_menu_for_item(&s_notification_window_data, &item));
+
+  item.header.status = TimelineItemStatusActioned;
+  cl_assert(prv_should_provide_action_menu_for_item(&s_notification_window_data, &item));
+
+  item.header.status |= TimelineItemStatusDismissed;
+  cl_assert(!prv_should_provide_action_menu_for_item(&s_notification_window_data, &item));
+}
