@@ -2507,6 +2507,14 @@ static void prv_menu_touch_haptics_pull(void) {
   }
 }
 
+void menu_layer_touch_haptics_tick(void) {
+  prv_menu_touch_haptics_effect(VibeEffect_Tick);
+}
+
+void menu_layer_touch_haptics_pull(void) {
+  prv_menu_touch_haptics_pull();
+}
+
 static void prv_menu_activate_index(MenuLayer *menu_layer, MenuIndex *index) {
   if (menu_layer->callbacks.select_click) {
     menu_layer->callbacks.select_click(menu_layer, index, menu_layer->callback_context);

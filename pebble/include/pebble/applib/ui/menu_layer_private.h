@@ -33,6 +33,15 @@ typedef struct MenuRenderIterator {
 //! The short pulse a menu plays where it cannot scroll further, or as it wraps around
 void menu_layer_play_scroll_vibe(void);
 
+#ifdef CONFIG_TOUCH
+//! The tick a touch list plays when its selection moves to another row, if touch haptics are on.
+void menu_layer_touch_haptics_tick(void);
+
+//! The soft vibration a touch list plays while a finger pulls it past an end, if touch haptics are
+//! on.
+void menu_layer_touch_haptics_pull(void);
+#endif
+
 #if PBL_ROUND
 #include <pebble/applib/ui/menu_layer_round.h>
 

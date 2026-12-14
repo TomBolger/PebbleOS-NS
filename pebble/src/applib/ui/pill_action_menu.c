@@ -639,6 +639,8 @@ static void prv_place_pill(PillActionMenu *menu) {
   if (index != prv_selected(menu)) {
     menu->selected[menu->depth - 1] = index;
     prv_notify_level(menu, &prv_level(menu)->items[index]);
+    // A finger, or the rows it set going, moved the pill onto another item
+    menu_layer_touch_haptics_tick();
   }
   const GRect frame = prv_pill_rect(menu);
   layer_set_frame(&menu->pill_layer, &frame);
@@ -809,8 +811,13 @@ static void prv_drag(PillActionMenu *menu, int16_t dy) {
   if (!menu->dragging) {
     return;
   }
-  menu->list_pos =
-      menu_round_list_drag(menu->drag_from, dy, prv_max_scroll(menu), PBL_DISPLAY_HEIGHT);
+  const int32_t prev_pos = menu->list_pos;
+  const int32_t max_scroll = prv_max_scroll(menu);
+  menu->list_pos = menu_round_list_drag(menu->drag_from, dy, max_scroll, PBL_DISPLAY_HEIGHT);
+  if ((menu->list_pos != prev_pos) && ((menu->list_pos < 0) || (menu->list_pos > max_scroll))) {
+    // Pulled past an end, the rows stretch: as other touch lists, a soft vibration
+    menu_layer_touch_haptics_pull();
+  }
   menu->pill_y = menu_round_list_highlight_at(menu->pill_from, menu->drag_from, menu->list_pos,
                                               menu->row_height, EDGE_ROWS);
   prv_place_pill(menu);
