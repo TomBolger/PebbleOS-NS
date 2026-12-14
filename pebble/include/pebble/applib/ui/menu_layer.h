@@ -541,6 +541,12 @@ typedef struct MenuLayer {
   bool round_banner : 1;
 
   //! @internal
+  //! A pan scrolls the content of a menu that is not center focused instead of moving its
+  //! selection, see \ref menu_layer_set_touch_pan_scrolls. Packs into
+  //! \ref normal_colors_follow_theme's byte.
+  bool touch_pan_scrolls : 1;
+
+  //! @internal
   //! Opens the row a tap selected, see \ref touch_press_pending. Carved from \ref padding.
   AppTimer *touch_press_timer;
 
@@ -788,6 +794,14 @@ void menu_layer_set_scrollbar_hidden(MenuLayer *menu_layer, bool hidden);
 //! @param menu_layer The menu layer for which to enable or disable the behavior.
 //! @param tap_select_only true = a tap only selects, false (default) = a tap selects and activates.
 void menu_layer_set_tap_select_only(MenuLayer *menu_layer, bool tap_select_only);
+
+//! @internal
+//! On a plain (non-center-focused) menu a pan moves the selection, the rows following it. Setting
+//! this makes a pan scroll the rows 1:1 with the finger instead, rubber-banding past the ends, and
+//! leave the selection to the client, which also settles the rows once the finger lifts.
+//! @param menu_layer The menu layer for which to enable or disable the behavior.
+//! @param pan_scrolls true = a pan scrolls the rows, false (default) = it moves the selection.
+void menu_layer_set_touch_pan_scrolls(MenuLayer *menu_layer, bool pan_scrolls);
 
 //! True, if the \ref MenuLayer can wrap around the first and last element.
 //! @see \ref menu_layer_set_scroll_wrap_around

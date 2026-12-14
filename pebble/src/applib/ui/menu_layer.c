@@ -2262,6 +2262,13 @@ void menu_layer_set_tap_select_only(MenuLayer *menu_layer, bool tap_select_only)
   menu_layer->tap_select_only = tap_select_only;
 }
 
+void menu_layer_set_touch_pan_scrolls(MenuLayer *menu_layer, bool pan_scrolls) {
+  if (!menu_layer) {
+    return;
+  }
+  menu_layer->touch_pan_scrolls = pan_scrolls;
+}
+
 bool menu_layer_get_scroll_wrap_around(MenuLayer *menu_layer) {
   return menu_layer->scroll_wrap_around;
 }
@@ -2766,6 +2773,11 @@ void menu_layer_touch_handle_touchdown(MenuLayer *menu_layer) {
 // the view and the rows slide through it. Off the finger it goes on at the finger's speed, then
 // rests on a row, which leaves the menu exactly as a button step does.
 
+//! A pan moves the selection of a plain menu, unless its client has it scroll the rows.
+static bool prv_menu_touch_pan_moves_selection(const MenuLayer *menu_layer) {
+  return !menu_layer->center_focused && !menu_layer->touch_pan_scrolls;
+}
+
 //! The centres of the first and last rows: the selection moves between them.
 static void prv_menu_touch_follow_range(MenuLayer *menu_layer, int16_t *first_y, int16_t *last_y) {
   const int16_t content_h = scroll_layer_get_content_size(&menu_layer->scroll_layer).h;
@@ -2951,7 +2963,7 @@ static void prv_menu_touch_follow_start(MenuLayer *menu_layer) {
 
 void menu_layer_touch_handle_pan_update(MenuLayer *menu_layer, GPoint base,
                                         GPoint delta_since_start) {
-  if (!menu_layer->center_focused) {
+  if (prv_menu_touch_pan_moves_selection(menu_layer)) {
     prv_menu_touch_follow_apply(menu_layer,
                                 (int32_t)menu_layer->touch_follow_y - delta_since_start.y);
     return;
@@ -3221,7 +3233,7 @@ void menu_layer_touch_handle_pan_started(MenuLayer *menu_layer) {
   }
   menu_layer->touch_fling_active = false;
   scroll_layer_touch_fling_cleanup(&menu_layer->scroll_layer);
-  if (!menu_layer->center_focused) {
+  if (prv_menu_touch_pan_moves_selection(menu_layer)) {
     prv_menu_touch_follow_start(menu_layer);
   }
 }
