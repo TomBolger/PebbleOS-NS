@@ -41,6 +41,7 @@
 
 static void prv_menu_touch_nav_register(MenuLayer *menu_layer);
 static void prv_menu_touch_nav_deregister(MenuLayer *menu_layer);
+static bool prv_menu_touch_follows(const MenuLayer *menu_layer);
 static void prv_menu_touch_track_center_row(MenuLayer *menu_layer);
 static void prv_menu_update_overscroll_stretch(MenuLayer *menu_layer);
 static void prv_menu_touch_pin_center_highlight(MenuLayer *menu_layer);
@@ -222,7 +223,7 @@ static void prv_menu_scroll_offset_changed_handler(ScrollLayer *scroll_layer, vo
     // During an inertial coast on a carousel the row crossing the centre becomes the selection
     // live, one row at a time, exactly as during a finger pan (same selection_will_change
     // contract).
-    if (menu_layer->center_focused) {
+    if (!prv_menu_touch_follows(menu_layer)) {
       prv_menu_touch_track_center_row(menu_layer);
       menu_layer->touch_center_pin = true;
     }
@@ -2363,10 +2364,17 @@ static void prv_menu_touch_offset_bounds(MenuLayer *menu_layer, int16_t *min_y, 
   *min_y = PBL_MIN((int16_t)(frame_h - content_h), (int16_t)0);
   *max_y = 0;
 #if PBL_ROUND
-  // Round carousels stop at the content ends; a list that fits stays centred (see
-  // prv_center_focus_rest_offset_y()).
-  if (menu_layer->center_focused && (content_h <= frame_h)) {
-    *min_y = *max_y = (int16_t)((frame_h - content_h) / 2);
+  // Round lists stop where they rest with their first and last rows selected, see
+  // prv_center_focus_rest_offset_y()
+  if (menu_layer->center_focused) {
+    int16_t top_space;
+    int16_t bottom_space;
+    prv_round_end_spaces(menu_layer, &top_space, &bottom_space);
+    *max_y = top_space;
+    *min_y = (int16_t)(frame_h - content_h - bottom_space);
+    if (menu_round_list_fits(frame_h, content_h, top_space, bottom_space)) {
+      *min_y = *max_y = (int16_t)((*min_y + *max_y) / 2);
+    }
   }
 #else
   if (menu_layer->center_focused) {
@@ -2665,13 +2673,8 @@ static void prv_menu_touch_track_center_row(MenuLayer *menu_layer) {
 // MenuRowAlignCenter case of prv_menu_layer_update_selection_scroll_position, which cannot be used
 // here because it forces animated=false on center-focused menus.
 static void prv_menu_touch_settle_to_center(MenuLayer *menu_layer, bool animated) {
-#if PBL_ROUND
-  // Round lists stop at their ends rather than centring the first and last rows
-  const int16_t y = prv_center_focus_rest_offset_y(menu_layer, &menu_layer->selection);
-#else
   const int16_t frame_h = menu_layer->scroll_layer.layer.frame.size.h;
   const int16_t y = (int16_t)(frame_h / 2 - menu_layer->selection.y - menu_layer->selection.h / 2);
-#endif
   scroll_layer_set_content_offset(&menu_layer->scroll_layer, GPoint(0, y), animated);
 }
 
@@ -2690,11 +2693,7 @@ static void prv_menu_touch_update_center_pin(MenuLayer *menu_layer) {
   }
   const GSize frame_size = menu_layer->scroll_layer.layer.frame.size;
   const int16_t offset_y = scroll_layer_get_content_offset(&menu_layer->scroll_layer).y;
-  // The box stays where the selection rests on screen: the centre, or nearer an end on round.
-  int16_t pinned_y = PBL_IF_ROUND_ELSE(
-      (int16_t)(menu_layer->selection.y +
-                prv_center_focus_rest_offset_y(menu_layer, &menu_layer->selection) - offset_y),
-      (int16_t)(-offset_y + ((frame_size.h - menu_layer->selection.h) / 2)));
+  int16_t pinned_y = (int16_t)(-offset_y + ((frame_size.h - menu_layer->selection.h) / 2));
   // Past the ends there is no next row to transit to: the box glues to the terminal row and
   // moves together with the rubber-banded pull instead of hovering over the exposed gap. (In
   // transit near a terminal row the inequality points the other way, so this never engages.)
@@ -2766,16 +2765,23 @@ void menu_layer_touch_handle_touchdown(MenuLayer *menu_layer) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Plain menus: the selection follows the finger
+// Plain menus and round lists: the selection follows the finger
 //
 // A pan moves the selection through the content as held button steps do, only continuously: near
 // the ends of the list the highlight slides over the rows, in between it stays at the centre of
 // the view and the rows slide through it. Off the finger it goes on at the finger's speed, then
-// rests on a row, which leaves the menu exactly as a button step does.
+// rests on a row, which leaves the menu exactly as a button step does. A round list settles there
+// with a Moook, as its button steps move it.
 
-//! A pan moves the selection of a plain menu, unless its client has it scroll the rows.
+//! Whether the selection follows a finger: on a plain menu, and on a round list, which stops at
+//! its ends as a plain menu does, so that only the selection reaches its first and last rows
+static bool prv_menu_touch_follows(const MenuLayer *menu_layer) {
+  return PBL_ROUND || !menu_layer->center_focused;
+}
+
+//! A pan moves the selection where it follows a finger, unless the client has it scroll the rows.
 static bool prv_menu_touch_pan_moves_selection(const MenuLayer *menu_layer) {
-  return !menu_layer->center_focused && !menu_layer->touch_pan_scrolls;
+  return prv_menu_touch_follows(menu_layer) && !menu_layer->touch_pan_scrolls;
 }
 
 //! The centres of the first and last rows: the selection moves between them.
@@ -2881,8 +2887,12 @@ static void prv_menu_touch_follow_finish(MenuLayer *menu_layer) {
 static void prv_menu_touch_follow_coast_update(Animation *animation,
                                                const AnimationProgress progress) {
   MenuLayer *menu_layer = animation_get_context(animation);
-  prv_menu_touch_follow_apply(menu_layer, interpolate_int16(progress, menu_layer->touch_follow_y,
-                                                            menu_layer->touch_follow_to));
+  int16_t first_y, last_y;
+  prv_menu_touch_follow_range(menu_layer, &first_y, &last_y);
+  // A settle's overshoot past an end row pulls nothing
+  const int16_t y =
+      interpolate_int16(progress, menu_layer->touch_follow_y, menu_layer->touch_follow_to);
+  prv_menu_touch_follow_apply(menu_layer, PBL_CLAMP(y, first_y, last_y));
 }
 
 static void prv_menu_touch_follow_coast_stopped(Animation *animation, bool finished,
@@ -2903,6 +2913,18 @@ static const AnimationImplementation s_touch_follow_coast_impl = {
 
 //! How long the selection takes to glide onto the nearest row when it is let go at rest.
 #define MENU_LAYER_TOUCH_FOLLOW_SETTLE_MS 140
+
+#if PBL_ROUND
+//! How far a round list's selection settles with a whole Moook, rather than its end alone
+#define MENU_LAYER_TOUCH_SETTLE_MOOOK_IN_PX 24
+
+//! A round list's selection settles onto its row with a Moook, as Up and Down move it
+static int64_t prv_menu_touch_settle_moook(int32_t normalized, int64_t from, int64_t to) {
+  return (PBL_ABS(to - from) > MENU_LAYER_TOUCH_SETTLE_MOOOK_IN_PX)
+             ? interpolate_moook(normalized, from, to)
+             : interpolate_moook_out(normalized, from, to, 0, true /* bounce_back */);
+}
+#endif
 
 //! Lets the selection go on from \a y in the content at \a velocity, the finger's, until it rests
 //! on a row.
@@ -2946,6 +2968,14 @@ static void prv_menu_touch_follow_coast(MenuLayer *menu_layer, int32_t y, int32_
       animation, (AnimationHandlers){.stopped = prv_menu_touch_follow_coast_stopped}, menu_layer);
   animation_set_duration(animation, (uint32_t)duration_ms);
   animation_set_curve(animation, AnimationCurveEaseOut);
+#if PBL_ROUND
+  if (!flick) {
+    animation_set_custom_interpolation(animation, prv_menu_touch_settle_moook);
+    animation_set_duration(animation, (PBL_ABS(to - from) > MENU_LAYER_TOUCH_SETTLE_MOOOK_IN_PX)
+                                          ? interpolate_moook_duration()
+                                          : interpolate_moook_out_duration());
+  }
+#endif
   animation_schedule(animation);
 }
 
@@ -3025,7 +3055,7 @@ static void prv_menu_touch_fling(MenuLayer *menu_layer, int16_t released_y, int3
 void menu_layer_touch_handle_snap(MenuLayer *menu_layer, GPoint base, GPoint final_delta,
                                   GPoint velocity) {
   prv_scrollbar_kick(menu_layer);
-  if (!menu_layer->center_focused) {
+  if (prv_menu_touch_follows(menu_layer)) {
     const int16_t pulled_y = scroll_layer_get_content_offset(&menu_layer->scroll_layer).y;
     const int16_t edge_y = prv_menu_touch_clamp_offset_y(menu_layer, pulled_y);
     if (pulled_y != edge_y) {
@@ -3037,16 +3067,6 @@ void menu_layer_touch_handle_snap(MenuLayer *menu_layer, GPoint base, GPoint fin
     }
     prv_menu_touch_follow_coast(menu_layer, (int32_t)menu_layer->touch_follow_y - final_delta.y,
                                 velocity.y);
-    return;
-  }
-  // A round carousel stops at its ends: pulled past one, it springs back to where its centre
-  // row rests.
-  const int16_t current_y = scroll_layer_get_content_offset(&menu_layer->scroll_layer).y;
-  if (PBL_ROUND && current_y != prv_menu_touch_clamp_offset_y(menu_layer, current_y)) {
-    prv_menu_touch_track_center_row(menu_layer);
-    const int16_t rest_y = prv_center_focus_rest_offset_y(menu_layer, &menu_layer->selection);
-    scroll_layer_touch_overscroll_spring_back(&menu_layer->scroll_layer, rest_y,
-                                              prv_menu_touch_spring_back_stopped, menu_layer);
     return;
   }
   const int16_t new_y = prv_menu_touch_clamp_offset_y(menu_layer, base.y + final_delta.y);
@@ -3074,7 +3094,7 @@ void menu_layer_touch_handle_snap(MenuLayer *menu_layer, GPoint base, GPoint fin
 void menu_layer_touch_handle_cancel(MenuLayer *menu_layer) {
   // A cancel means something else took over (gesture steal, window change): leave the menu in a
   // stable state immediately, without an animation that could outlive the handover.
-  if (!menu_layer->center_focused) {
+  if (prv_menu_touch_follows(menu_layer)) {
     prv_menu_touch_follow_stop(menu_layer);
     prv_menu_touch_follow_rest(menu_layer);
     return;

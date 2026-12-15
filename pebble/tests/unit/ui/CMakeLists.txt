@@ -261,6 +261,32 @@ pebble_unit_test(test_menu_layer
   DEFINES CONFIG_TOUCH
 )
 
+pebble_unit_test(test_menu_layer_round_touch
+  MODULES gtypes
+  SOURCES
+    pebble/src/applib/ui/layer.c
+    pebble/src/applib/ui/scroll_layer.c
+    pebble/src/applib/ui/list_wrap.c
+    pebble/src/applib/ui/menu_layer.c
+    pebble/src/applib/ui/menu_layer_round.c
+    pebble/src/applib/ui/menu_text_scroll.c
+    pebble/src/applib/ui/shadows.c
+    pebble/src/applib/ui/animation_interpolate.c
+    pebble/src/applib/ui/animation_timing.c
+    pebble/src/applib/ui/recognizer/recognizer.c
+    pebble/src/applib/ui/recognizer/recognizer_manager.c
+    pebble/src/applib/ui/recognizer/pan.c
+    pebble/src/applib/ui/recognizer/swipe.c
+    pebble/src/applib/ui/recognizer/velocity.c
+    pebble/src/applib/ui/recognizer/tap.c
+    pebble/src/applib/ui/recognizer/touch_nav.c
+    tests/unit/support/fakes/fake_rtc.c
+    pebble/tests/unit/support/fakes/fake_tz_storage.c
+    pebble/tests/unit/support/stubs/stubs_animation.c
+  DEFINES CONFIG_TOUCH
+  PLATFORMS gabbro
+)
+
 pebble_unit_test(test_action_menu_layer
   MODULES gtypes
   SOURCES
